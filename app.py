@@ -6,6 +6,8 @@ import plotly.express as px
 import math
 from dash import Dash, dcc, html, dash_table, Input, Output
 
+from Team3_safety_score_analysis import heatmap_section, register_heatmap
+
 # Keep the database and this Python file in the same folder.
 DB = Path(__file__).resolve().with_name(
     'female_solo_travel_safety_v2.db'
@@ -538,10 +540,7 @@ app.layout = html.Main(
                     'tube-placeholder'
                 ),
 
-                placeholder(
-                    'Heatmap',
-                    'heatmap-placeholder'
-                ),
+                heatmap_section(PANEL),
 
                 placeholder(
                     'Visualization 4',
@@ -671,6 +670,12 @@ def update_dashboard(budget, district, safety, distance):
 def reset_filters(n):
     return DEFAULTS
 
+
+register_heatmap(
+    app,
+    Input('shared-matches', 'data'),
+    lambda matches, _rows: set(matches['accommodation_ids']) if matches else set(),
+)
 
 if __name__ == '__main__':
     app.run(debug=False)
