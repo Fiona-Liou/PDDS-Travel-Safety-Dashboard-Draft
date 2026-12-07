@@ -5,6 +5,8 @@ import plotly.express as px
 import math
 from dash import Dash, dcc, html, dash_table, Input, Output
 
+from Team3_safety_score_analysis import heatmap_section, register_heatmap
+
 # Keep the database and this Python file in the same folder.
 DB = Path(__file__).resolve().with_name('female_solo_travel_safety_v2.db')
 
@@ -106,10 +108,10 @@ app.layout = html.Main([
     html.Div([
         html.Section([html.H2('Price vs. Safety Score'),html.P(id='scatter-match-count'),html.Small('Purple points meet all four filters. Grey points remain visible for comparison. The shaded area shows only the price and safety thresholds.'),dcc.Graph(id='scatter', responsive=True, style={'width':'100%','height':'440px','minWidth':0}, config={'displaylogo':False,'responsive':True})],style=PANEL),
         placeholder('Tube Station Accessibility','tube-placeholder'),
-        placeholder('Heatmap','heatmap-placeholder'),
+        heatmap_section(PANEL),
         placeholder('Visualization 4','plot4-placeholder')
     ],style={'display':'grid','gridTemplateColumns':'repeat(auto-fit, minmax(min(100%, 480px), 1fr))','gap':'20px','alignItems':'stretch','gridAutoRows':'auto'}),
-    # Future views can consume matching accommodation IDs from this store.
+    # The heatmap uses the same matching accommodation IDs as the listing.
     dcc.Store(id='shared-matches')
 ],style={'maxWidth':'1400px','margin':'auto','padding':'24px','fontFamily':'Arial, sans-serif','backgroundColor':'#faf8fc','display':'grid','gap':'20px','color':'#302b36'})
 
@@ -130,6 +132,12 @@ def update_dashboard(budget,district,safety,distance):
 @app.callback(Output('budget','value'),Output('district','value'),Output('safety','value'),Output('distance','value'),Input('reset','n_clicks'),prevent_initial_call=True)
 def reset_filters(n):
     return DEFAULTS
+
+register_heatmap(
+    app,
+    Input('shared-matches', 'data'),
+    lambda matches, _rows: set(matches['accommodation_ids']) if matches else set(),
+)
 
 if __name__ == '__main__':
     app.run(debug=False)
