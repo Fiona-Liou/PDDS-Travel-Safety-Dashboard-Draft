@@ -89,10 +89,10 @@ def build_map(boundaries, groups, selected=()):
             z=scores, customdata=[len(groups[district]) for district in districts],
             zmin=0, zmax=10,
             colorscale=[
-                [0.0, "#c6dbef"],
-                [0.35, "#9ecae1"],
-                [0.7, "#4292c6"],
-                [1.0, "#084594"],
+                [0.0, "#e2d5ef"],
+                [0.35, "#c4a8dc"],
+                [0.7, "#9b74be"],
+                [1.0, "#70449a"],
             ],
             marker={
                 "opacity": [0.92 if not selected or name in selected else 0.15
