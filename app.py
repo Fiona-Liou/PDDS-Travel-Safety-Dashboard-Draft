@@ -3,8 +3,9 @@ from pathlib import Path
 import sqlite3
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import math
-from dash import Dash, dcc, html, dash_table, Input, Output
+from dash import Dash, dcc, html, dash_table, Input, Output, State
 
 from Team3_safety_score_analysis import heatmap_section, register_heatmap
 
@@ -257,10 +258,248 @@ def make_tube_component(matched):
     )
 
 
+
+# Shortlist comparison: latest facility evidence plus review-reported concerns.
+FACILITY_STATUS_LABELS = {
+    "HOST_CONFIRMED": "Confirmed by host",
+    "HOST_CLAIMED": "Claimed by host",
+    "REPORTED_ABSENT": "Reported absent",
+    "UNKNOWN": "Unknown / no record",
+}
+FACILITY_STATUS_CODES = {
+    "UNKNOWN": 0,
+    "REPORTED_ABSENT": 1,
+    "HOST_CLAIMED": 2,
+    "HOST_CONFIRMED": 3,
+}
+FACILITY_STATUS_COLORS = {
+    "UNKNOWN": "#c9cbd3",
+    "REPORTED_ABSENT": "#d86a68",
+    "HOST_CLAIMED": "#efc46c",
+    "HOST_CONFIRMED": "#70ad91",
+}
+
+
+def make_shortlist_safety_figure(accommodation_ids):
+    """Compare the latest status of every defined safety facility for <=3 listings."""
+    if not accommodation_ids:
+        fig = go.Figure()
+        fig.add_annotation(
+            text="Select one to three matching accommodations to compare their safety facilities.",
+            x=0.5, y=0.5, xref="paper", yref="paper",
+            showarrow=False, font=dict(size=14, color="#666")
+        )
+        fig.update_layout(template="plotly_white", height=480)
+        return fig
+
+    if len(accommodation_ids) > 3:
+        fig = go.Figure()
+        fig.add_annotation(
+            text="Please select no more than three accommodations.",
+            x=0.5, y=0.5, xref="paper", yref="paper",
+            showarrow=False, font=dict(size=15, color="#70449a")
+        )
+        fig.update_layout(template="plotly_white", height=480)
+        return fig
+
+    ids = [int(value) for value in accommodation_ids]
+    placeholders = ",".join("?" for _ in ids)
+    sql = f"""
+        WITH ranked AS (
+            SELECT
+                af.accommodation_id,
+                af.factor_id,
+                af.evidence_status,
+                af.source_type,
+                af.recorded_date,
+                ROW_NUMBER() OVER (
+                    PARTITION BY af.accommodation_id, af.factor_id
+                    ORDER BY af.recorded_date DESC, af.accommodation_factor_id DESC
+                ) AS rn
+            FROM AccommodationFactor AS af
+            JOIN AccommodationSafetyFactor AS f USING (factor_id)
+            WHERE f.factor_type = 'FACILITY'
+              AND af.accommodation_id IN ({placeholders})
+        )
+        SELECT
+            a.accommodation_id,
+            a.listing_name,
+            f.factor_id,
+            f.factor_name,
+            f.category,
+            COALESCE(r.evidence_status, 'UNKNOWN') AS evidence_status,
+            COALESCE(r.source_type, 'NO RECORD') AS source_type,
+            r.recorded_date
+        FROM Accommodation AS a
+        CROSS JOIN AccommodationSafetyFactor AS f
+        LEFT JOIN ranked AS r
+          ON r.accommodation_id = a.accommodation_id
+         AND r.factor_id = f.factor_id
+         AND r.rn = 1
+        WHERE a.accommodation_id IN ({placeholders})
+          AND f.factor_type = 'FACILITY'
+        ORDER BY
+            CASE f.category
+                WHEN 'ACCESS' THEN 1
+                WHEN 'FIRE_SAFETY' THEN 2
+                WHEN 'LIGHTING' THEN 3
+                ELSE 4
+            END,
+            f.factor_name,
+            a.accommodation_id
+    """
+    params = ids + ids
+    with sqlite3.connect(DB.as_uri() + "?mode=ro", uri=True) as conn:
+        evidence = pd.read_sql_query(sql, conn, params=params)
+
+    # Keep factor ordering consistent across all selected accommodations.
+    factor_rows = evidence.drop_duplicates("factor_id").sort_values(
+        ["category", "factor_name"], kind="stable"
+    )
+    listing_names = (
+        evidence[["accommodation_id", "listing_name"]]
+        .drop_duplicates()
+        .set_index("accommodation_id")["listing_name"]
+        .to_dict()
+    )
+
+    z_values, hover_data, cell_text = [], [], []
+    x_labels = [listing_names[item] for item in ids]
+    y_labels = [
+        f"{row.category.replace('_', ' ').title()} — {row.factor_name}"
+        for row in factor_rows.itertuples()
+    ]
+
+    for factor in factor_rows.itertuples():
+        z_row, hover_row, text_row = [], [], []
+        for accommodation_id in ids:
+            matches = evidence[
+                (evidence.accommodation_id == accommodation_id)
+                & (evidence.factor_id == factor.factor_id)
+            ]
+            record = matches.iloc[0]
+            status = record.evidence_status
+            if status not in FACILITY_STATUS_CODES:
+                status = "UNKNOWN"
+
+            z_row.append(FACILITY_STATUS_CODES[status])
+            hover_row.append([
+                FACILITY_STATUS_LABELS[status],
+                record.source_type,
+                record.recorded_date or "No dated record",
+                record.category.replace("_", " ").title(),
+            ])
+            text_row.append({
+                "UNKNOWN": "?",
+                "REPORTED_ABSENT": "Absent",
+                "HOST_CLAIMED": "Claimed",
+                "HOST_CONFIRMED": "Confirmed",
+            }[status])
+
+        z_values.append(z_row)
+        hover_data.append(hover_row)
+        cell_text.append(text_row)
+
+    # Discrete color bands: statuses are categories, not a numerical safety scale.
+    colorscale = [
+        [0.00, FACILITY_STATUS_COLORS["UNKNOWN"]],
+        [0.2499, FACILITY_STATUS_COLORS["UNKNOWN"]],
+        [0.25, FACILITY_STATUS_COLORS["REPORTED_ABSENT"]],
+        [0.4999, FACILITY_STATUS_COLORS["REPORTED_ABSENT"]],
+        [0.50, FACILITY_STATUS_COLORS["HOST_CLAIMED"]],
+        [0.7499, FACILITY_STATUS_COLORS["HOST_CLAIMED"]],
+        [0.75, FACILITY_STATUS_COLORS["HOST_CONFIRMED"]],
+        [1.00, FACILITY_STATUS_COLORS["HOST_CONFIRMED"]],
+    ]
+
+    fig = go.Figure(
+        data=go.Heatmap(
+            z=z_values,
+            x=x_labels,
+            y=y_labels,
+            customdata=hover_data,
+            text=cell_text,
+            texttemplate="%{text}",
+            textfont=dict(size=11, color="#292431"),
+            colorscale=colorscale,
+            zmin=-0.5,
+            zmax=3.5,
+            colorbar=dict(
+                title="Evidence status",
+                tickmode="array",
+                tickvals=[0, 1, 2, 3],
+                ticktext=["Unknown", "Absent", "Claimed", "Confirmed"],
+                len=0.82,
+            ),
+            hovertemplate=(
+                "<b>%{x}</b><br>"
+                "Facility: %{y}<br>"
+                "Status: %{customdata[0]}<br>"
+                "Source: %{customdata[1]}<br>"
+                "Latest record: %{customdata[2]}<br>"
+                "Category: %{customdata[3]}"
+                "<extra></extra>"
+            ),
+            xgap=3,
+            ygap=3,
+        )
+    )
+    fig.update_layout(
+        template="plotly_white",
+        height=max(460, 34 * len(y_labels) + 120),
+        margin=dict(l=230, r=55, t=25, b=95),
+        xaxis=dict(side="top", tickangle=-12, automargin=True),
+        yaxis=dict(autorange="reversed", automargin=True),
+        font=dict(color="#302b36"),
+    )
+    return fig
+
+
+def get_shortlist_concerns(accommodation_ids):
+    """Count distinct synthetic guest reviews mentioning each concern factor."""
+    if not accommodation_ids:
+        return []
+
+    if len(accommodation_ids) > 3:
+        return []
+
+    ids = [int(value) for value in accommodation_ids]
+    placeholders = ",".join("?" for _ in ids)
+    sql = f"""
+        SELECT
+            a.listing_name,
+            f.factor_name,
+            f.category,
+            COUNT(DISTINCT af.review_id) AS review_mentions,
+            MIN(af.recorded_date) AS first_mention,
+            MAX(af.recorded_date) AS latest_mention
+        FROM AccommodationFactor AS af
+        JOIN Accommodation AS a USING (accommodation_id)
+        JOIN AccommodationSafetyFactor AS f USING (factor_id)
+        WHERE af.accommodation_id IN ({placeholders})
+          AND f.factor_type = 'CONCERN'
+          AND af.source_type = 'REVIEW'
+          AND af.evidence_status = 'REPORTED'
+        GROUP BY a.listing_name, f.factor_name, f.category
+        ORDER BY a.listing_name, review_mentions DESC, f.factor_name
+    """
+    with sqlite3.connect(DB.as_uri() + "?mode=ro", uri=True) as conn:
+        records = pd.read_sql_query(sql, conn, params=ids)
+    return records.to_dict("records")
+
+
 # One shared data source and one set of controls for every view.
 df = load_data()
 
 DEFAULTS = (100, '__all__', 5, 500)
+initial_matches = filter_data(df, *DEFAULTS)
+initial_shortlist = (
+    initial_matches.sort_values(
+        ['safety_score', 'data_coverage'],
+        ascending=[False, False],
+        kind='stable'
+    ).head(3)['accommodation_id'].astype(int).tolist()
+)
 
 price_max = max(
     100,
@@ -542,9 +781,89 @@ app.layout = html.Main(
 
                 heatmap_section(PANEL),
 
-                placeholder(
-                    'Visualization 4',
-                    'plot4-placeholder'
+                html.Section(
+                    [
+                        html.H2('Shortlisted Accommodation Safety Comparison'),
+                        html.P(
+                            'Select up to three matching accommodations to compare '
+                            'the latest recorded status of each safety facility.'
+                        ),
+                        dcc.Dropdown(
+                            id='shortlist-accommodations',
+                            options=[
+                                {
+                                    'label': (
+                                        f"{row.listing_name} — {row.district} "
+                                        f"(£{row.nightly_price:.2f}/night)"
+                                    ),
+                                    'value': int(row.accommodation_id)
+                                }
+                                for row in initial_matches.itertuples()
+                            ],
+                            value=initial_shortlist,
+                            multi=True,
+                            placeholder='Choose up to three accommodations',
+                            clearable=True
+                        ),
+                        html.H3('Guest-review-reported concerns'),
+                        html.P(
+                            'These counts show distinct synthetic guest reviews mentioning each concern. '
+                            'They are not verified incidents and are not included in the facility Safety Score.',
+                            style={'fontSize': '0.92rem', 'color': '#625b69'}
+                        ),
+                        dash_table.DataTable(
+                            id='shortlist-concern-table',
+                            columns=[
+                                {'name': 'Accommodation', 'id': 'listing_name'},
+                                {'name': 'Concern mentioned in review', 'id': 'factor_name'},
+                                {'name': 'Category', 'id': 'category'},
+                                {'name': 'Distinct reviews', 'id': 'review_mentions', 'type': 'numeric'},
+                                {'name': 'First mention', 'id': 'first_mention'},
+                                {'name': 'Latest mention', 'id': 'latest_mention'},
+                            ],
+                            data=get_shortlist_concerns(initial_shortlist),
+                            page_action='native',
+                            page_size=8,
+                            style_table={'overflowX': 'auto'},
+                            style_header={
+                                'backgroundColor': PURPLE,
+                                'color': 'white',
+                                'fontWeight': 'bold'
+                            },
+                            style_cell={
+                                'padding': '9px',
+                                'textAlign': 'left',
+                                'whiteSpace': 'normal',
+                                'height': 'auto',
+                                'minWidth': '100px'
+                            },
+                            style_data_conditional=[
+                                {
+                                    'if': {'row_index': 'odd'},
+                                    'backgroundColor': '#f7f4fa'
+                                }
+                            ]
+                        ),
+                        html.P(
+                            id='shortlist-empty-concerns',
+                            style={'color': '#625b69'}
+                        ),
+                        html.Hr(),
+                        html.H3('Safety facility evidence by accommodation'),
+                        html.P(
+                            'Status colors are categorical evidence labels, not a separate safety score. '
+                            'Unknown means no recorded evidence, not that a facility is absent.',
+                            style={'fontSize': '0.92rem', 'color': '#625b69'}
+                        ),
+                        dcc.Graph(
+                            id='safety-factor-heatmap',
+                            figure=make_shortlist_safety_figure(initial_shortlist),
+                            responsive=True,
+                            style={'width': '100%', 'minWidth': 0, 'height': '500px'},
+                            config={'displaylogo': False, 'responsive': True}
+                        )
+                    ],
+                    style={**PANEL, 'gridColumn': '1 / -1', 'overflow': 'visible'}
                 )
             ],
             style={
@@ -669,6 +988,75 @@ def update_dashboard(budget, district, safety, distance):
 )
 def reset_filters(n):
     return DEFAULTS
+
+
+
+# Keep shortlist choices aligned with the shared dashboard filters.
+@app.callback(
+    Output('shortlist-accommodations', 'options'),
+    Output('shortlist-accommodations', 'value'),
+    Input('budget', 'value'),
+    Input('district', 'value'),
+    Input('safety', 'value'),
+    Input('distance', 'value'),
+    State('shortlist-accommodations', 'value')
+)
+def update_shortlist_choices(budget, district, safety, distance, current_ids):
+    matching = filter_data(df, budget, district, safety, distance)
+    options = [
+        {
+            'label': (
+                f"{row.listing_name} — {row.district} "
+                f"(£{row.nightly_price:.2f}/night)"
+            ),
+            'value': int(row.accommodation_id)
+        }
+        for row in matching.itertuples()
+    ]
+    matching_ids = set(matching.accommodation_id.astype(int).tolist())
+    retained = [
+        int(value) for value in (current_ids or [])
+        if int(value) in matching_ids
+    ][:3]
+
+    if not retained:
+        retained = (
+            matching.sort_values(
+                ['safety_score', 'data_coverage'],
+                ascending=[False, False],
+                kind='stable'
+            ).head(3)['accommodation_id'].astype(int).tolist()
+        )
+    return options, retained
+
+
+@app.callback(
+    Output('safety-factor-heatmap', 'figure'),
+    Output('shortlist-concern-table', 'data'),
+    Output('shortlist-empty-concerns', 'children'),
+    Input('shortlist-accommodations', 'value')
+)
+def update_shortlist_comparison(selected_ids):
+    selected_ids = selected_ids or []
+    if len(selected_ids) > 3:
+        return (
+            make_shortlist_safety_figure(selected_ids),
+            [],
+            'Please select no more than three accommodations.'
+        )
+
+    concerns = get_shortlist_concerns(selected_ids)
+    note = (
+        'No review-reported concern factors were recorded for these selected '
+        'accommodations in the available synthetic review data. This does not '
+        'mean that no safety concerns exist.'
+        if not concerns and selected_ids else ''
+    )
+    return (
+        make_shortlist_safety_figure(selected_ids),
+        concerns,
+        note
+    )
 
 
 register_heatmap(
