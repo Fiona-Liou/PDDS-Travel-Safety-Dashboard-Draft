@@ -467,32 +467,63 @@ def compute_seasonal_insights(
     filtered_meta_df: pd.DataFrame,
     seasonal_df: pd.DataFrame,
     cohort_monthly: pd.DataFrame,
+    metric: str = "occupancy",
 ) -> dict[str, str]:
-    """Generate traveler-facing booking KPIs strictly for the active filtered cohort."""
+    """Generate metric-consistent booking KPIs (pure occupancy OR pure price)."""
+    is_price = (metric == "price")
+    if is_price:
+        labels = {
+            "peak_label": "Highest Price Month",
+            "low_label": "Lowest Price Month",
+            "swing_label": "Seasonal Price Swing",
+        }
+    else:
+        labels = {
+            "peak_label": "Peak Occupancy Month",
+            "low_label": "Quietest Month",
+            "swing_label": "Seasonal Occupancy Swing",
+        }
+
     n_matched = len(filtered_meta_df)
     if n_matched == 0 or seasonal_df.empty or cohort_monthly.empty:
         return {
+            **labels,
             "matched_count_text": "0 stays match current filters",
             "peak_month_text": "No matching stays",
             "offpeak_month_text": "Relax a filter to view trends",
-            "price_swing_text": "—",
+            "swing_text": "—",
+        }
+
+    if is_price:
+        peak_row = cohort_monthly.loc[cohort_monthly["avg_seasonal_price_gbp"].idxmax()]
+        low_row = cohort_monthly.loc[cohort_monthly["avg_seasonal_price_gbp"].idxmin()]
+        peak_m = MONTH_LABELS[int(peak_row["month"]) - 1]
+        low_m = MONTH_LABELS[int(low_row["month"]) - 1]
+        min_p = float(low_row["avg_seasonal_price_gbp"])
+        max_p = float(peak_row["avg_seasonal_price_gbp"])
+        swing_pct = ((max_p - min_p) / min_p * 100.0) if min_p > 0 else 0.0
+        return {
+            **labels,
+            "matched_count_text": f"{n_matched} matching stay{'s' if n_matched != 1 else ''}",
+            "peak_month_text": f"{peak_m} (£{max_p:.0f}/nt avg · up to £{peak_row['max_seasonal_price_gbp']:.0f}/nt)",
+            "offpeak_month_text": f"{low_m} (£{min_p:.0f}/nt avg · down to £{low_row['min_seasonal_price_gbp']:.0f}/nt)",
+            "swing_text": f"+{swing_pct:.0f}% (£{min_p:.0f} → £{max_p:.0f}/nt)",
         }
 
     peak_row = cohort_monthly.loc[cohort_monthly["avg_occupancy_rate_pct"].idxmax()]
     low_row = cohort_monthly.loc[cohort_monthly["avg_occupancy_rate_pct"].idxmin()]
-
     peak_m = MONTH_LABELS[int(peak_row["month"]) - 1]
     low_m = MONTH_LABELS[int(low_row["month"]) - 1]
-
-    min_p = float(cohort_monthly["avg_seasonal_price_gbp"].min())
-    max_p = float(cohort_monthly["avg_seasonal_price_gbp"].max())
-    swing_pct = ((max_p - min_p) / min_p * 100.0) if min_p > 0 else 0.0
+    min_o = float(low_row["avg_occupancy_rate_pct"])
+    max_o = float(peak_row["avg_occupancy_rate_pct"])
+    swing_pp = max_o - min_o
 
     return {
+        **labels,
         "matched_count_text": f"{n_matched} matching stay{'s' if n_matched != 1 else ''}",
-        "peak_month_text": f"{peak_m} ({peak_row['avg_occupancy_rate_pct']:.1f}% avg · up to {peak_row['max_occupancy_rate_pct']:.0f}%)",
-        "offpeak_month_text": f"{low_m} ({low_row['avg_occupancy_rate_pct']:.1f}% avg · £{low_row['avg_seasonal_price_gbp']:.0f}/nt)",
-        "price_swing_text": f"+{swing_pct:.0f}% (£{min_p:.0f} → £{max_p:.0f}/nt)",
+        "peak_month_text": f"{peak_m} ({max_o:.1f}% avg · up to {peak_row['max_occupancy_rate_pct']:.0f}%)",
+        "offpeak_month_text": f"{low_m} ({min_o:.1f}% avg · down to {low_row['min_occupancy_rate_pct']:.0f}%)",
+        "swing_text": f"+{swing_pp:.1f} pp ({min_o:.1f}% → {max_o:.1f}%)",
     }
 
 
@@ -597,9 +628,11 @@ def build_seasonal_trend_figure(
     else:
         target_listings = pick_default_representative_listings(filtered_meta, max_listings=3)
 
-    # 1. Dynamic Peak & Quietest Month Shaded Columns (color-matched to the KPI cards above!)
-    peak_m_num = int(cohort_monthly.loc[cohort_monthly["avg_occupancy_rate_pct"].idxmax(), "month"])
-    low_m_num = int(cohort_monthly.loc[cohort_monthly["avg_occupancy_rate_pct"].idxmin(), "month"])
+    # 1. Dynamic Peak/Highest & Quietest/Lowest Month Shaded Columns (metric-consistent!)
+    peak_m_num = int(cohort_monthly.loc[cohort_monthly[y_avg_col].idxmax(), "month"])
+    low_m_num = int(cohort_monthly.loc[cohort_monthly[y_avg_col].idxmin(), "month"])
+    peak_tag = "Highest" if is_price else "Peak"
+    low_tag = "Lowest" if is_price else "Quietest"
 
     peak_x0, peak_x1 = max(0.6, peak_m_num - 0.42), min(12.45, peak_m_num + 0.42)
     fig.add_vrect(
@@ -609,7 +642,7 @@ def build_seasonal_trend_figure(
     )
     fig.add_annotation(
         x=(peak_x0 + peak_x1) / 2.0, y=1.02, xref="x", yref="paper",
-        text=f"<b>Peak ({MONTH_LABELS[peak_m_num - 1]})</b>",
+        text=f"<b>{peak_tag} ({MONTH_LABELS[peak_m_num - 1]})</b>",
         showarrow=False,
         yanchor="bottom",
         font=dict(size=11.5, color="#70449a"),
@@ -624,7 +657,7 @@ def build_seasonal_trend_figure(
         )
         fig.add_annotation(
             x=(low_x0 + low_x1) / 2.0, y=1.02, xref="x", yref="paper",
-            text=f"<b>Quietest ({MONTH_LABELS[low_m_num - 1]})</b>",
+            text=f"<b>{low_tag} ({MONTH_LABELS[low_m_num - 1]})</b>",
             showarrow=False,
             yanchor="bottom",
             font=dict(size=11.5, color="#3D7D6F"),
@@ -633,9 +666,9 @@ def build_seasonal_trend_figure(
     # 2. Cohort Average Reference Line
     if len(filtered_meta) > 1:
         avg_hover = (
-            "<b>£%{customdata[1]:.0f}/nt</b> · %{customdata[0]:.1f}% occ (%{customdata[2]} stays)<extra>Cohort Avg</extra>"
+            "<b>£%{customdata[1]:.0f}/nt</b> avg (%{customdata[2]} stays)<extra>Cohort Avg</extra>"
             if is_price else
-            "<b>%{customdata[0]:.1f}%</b> · £%{customdata[1]:.0f}/nt (%{customdata[2]} stays)<extra>Cohort Avg</extra>"
+            "<b>%{customdata[0]:.1f}%</b> avg (%{customdata[2]} stays)<extra>Cohort Avg</extra>"
         )
         fig.add_trace(go.Scatter(
             x=cohort_monthly["month"],
@@ -674,10 +707,10 @@ def build_seasonal_trend_figure(
         prof = sub["demand_profile"].iloc[0]
         color = LINE_COLORS[idx % len(LINE_COLORS)]
         stay_hover = (
-            "<b>£%{customdata[1]:.0f}/nt</b> · %{customdata[0]:.1f}% occ · Fac %{customdata[6]:.1f} · %{customdata[3]}"
+            "<b>£%{customdata[1]:.0f}/nt</b> · %{customdata[3]} (Fac %{customdata[6]:.1f})"
             f"<extra>{name}</extra>"
             if is_price else
-            "<b>%{customdata[0]:.1f}%</b> · £%{customdata[1]:.0f}/nt · Fac %{customdata[6]:.1f} · %{customdata[3]}"
+            "<b>%{customdata[0]:.1f}%</b> · %{customdata[3]} (Fac %{customdata[6]:.1f})"
             f"<extra>{name}</extra>"
         )
 
@@ -983,16 +1016,16 @@ def build_seasonal_section(db_path: str | Path = DEFAULT_DB_PATH):
                 style={"display": "flex", "flexWrap": "wrap", "gap": "12px", "marginBottom": "12px"},
                 children=[
                     html.Div(style={**kpi_style, "borderLeft": "3px solid #70449a"}, children=[
-                        html.Div("Peak Demand Month", style={"fontSize": "11px", "color": "#625b69", "fontWeight": "600"}),
+                        html.Div(insights["peak_label"], id="kpi-peak-label", style={"fontSize": "11px", "color": "#625b69", "fontWeight": "600"}),
                         html.Div(insights["peak_month_text"], id="kpi-peak-month", style={"fontSize": "13px", "fontWeight": "700", "color": "#70449a", "marginTop": "2px"}),
                     ]),
                     html.Div(style={**kpi_style, "borderLeft": "3px solid #4F9A8A"}, children=[
-                        html.Div("Quietest Off-Peak Month", style={"fontSize": "11px", "color": "#625b69", "fontWeight": "600"}),
+                        html.Div(insights["low_label"], id="kpi-offpeak-label", style={"fontSize": "11px", "color": "#625b69", "fontWeight": "600"}),
                         html.Div(insights["offpeak_month_text"], id="kpi-offpeak-month", style={"fontSize": "13px", "fontWeight": "700", "color": "#3D7D6F", "marginTop": "2px"}),
                     ]),
                     html.Div(style={**kpi_style, "borderLeft": "3px solid #9b74be"}, children=[
-                        html.Div("Seasonal Price Swing", style={"fontSize": "11px", "color": "#625b69", "fontWeight": "600"}),
-                        html.Div(insights["price_swing_text"], id="kpi-price-swing", style={"fontSize": "13px", "fontWeight": "700", "color": "#302b36", "marginTop": "2px"}),
+                        html.Div(insights["swing_label"], id="kpi-swing-label", style={"fontSize": "11px", "color": "#625b69", "fontWeight": "600"}),
+                        html.Div(insights["swing_text"], id="kpi-price-swing", style={"fontSize": "13px", "fontWeight": "700", "color": "#302b36", "marginTop": "2px"}),
                     ]),
                 ],
             ),
@@ -1102,11 +1135,14 @@ def register_seasonal_callbacks(
             return options, default_picks, badge_txt
         return options, default_picks
 
-    # Callback 2: Update Chart 4 figure + 3 dynamic KPI cards
+    # Callback 2: Update Chart 4 figure + 3 metric-consistent KPI cards
     @app.callback(
         Output("peak-seasonal-trend-chart", "figure"),
+        Output("kpi-peak-label", "children"),
         Output("kpi-peak-month", "children"),
+        Output("kpi-offpeak-label", "children"),
         Output("kpi-offpeak-month", "children"),
+        Output("kpi-swing-label", "children"),
         Output("kpi-price-swing", "children"),
         *global_inputs,
         Input("seasonal-listing-dropdown", "value"),
@@ -1128,12 +1164,17 @@ def register_seasonal_callbacks(
             metric=metric,
             **kwargs,
         )
-        ins = compute_seasonal_insights(filtered_meta, seasonal_df, cohort_monthly)
+        ins = compute_seasonal_insights(
+            filtered_meta, seasonal_df, cohort_monthly, metric=metric
+        )
         return (
             fig,
+            ins["peak_label"],
             ins["peak_month_text"],
+            ins["low_label"],
             ins["offpeak_month_text"],
-            ins["price_swing_text"],
+            ins["swing_label"],
+            ins["swing_text"],
         )
 
 
