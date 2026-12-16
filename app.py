@@ -23,7 +23,7 @@ from safety_score_calculation_description import (
     create_safetyscore_formula_description
 )
 
-from Team3_safety_score_analysis import heatmap_section, register_heatmap
+from Team3_safety_score_analysis import heatmap_section, load_boundaries, register_heatmap
 from seasonal_trend import (
     build_seasonal_section,
     load_filter_metadata,
@@ -464,8 +464,11 @@ def get_personalized_data(priorities):
 
 
 
+borough_boundaries = load_boundaries()
 all_district_options = sorted(
-    set(df.district.dropna().unique()) | set(seasonal_meta['boroughs'])
+    set(df.district.dropna().unique())
+    | set(seasonal_meta['boroughs'])
+    | {feature['properties']['name'] for feature in borough_boundaries['features']}
 )
 priority_slot_options = [
     {'label': row['factor_name'], 'value': int(row['factor_id'])}
@@ -1219,11 +1222,7 @@ def update_shortlist_comparison(selected_ids):
     )
 
 
-register_heatmap(
-    app,
-    Input('shared-matches', 'data'),
-    lambda matches, _rows: set(matches['accommodation_ids']) if matches else set(),
-)
+register_heatmap(app, borough_boundaries)
 
 register_seasonal_callbacks(
     app,
