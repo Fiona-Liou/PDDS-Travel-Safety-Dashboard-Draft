@@ -597,31 +597,38 @@ def build_seasonal_trend_figure(
     else:
         target_listings = pick_default_representative_listings(filtered_meta, max_listings=3)
 
-    # 1. Subtle Peak Season Shaded Zones (labels lifted above data area to avoid overlap)
+    # 1. Dynamic Peak & Quietest Month Shaded Columns (color-matched to the KPI cards above!)
+    peak_m_num = int(cohort_monthly.loc[cohort_monthly["avg_occupancy_rate_pct"].idxmax(), "month"])
+    low_m_num = int(cohort_monthly.loc[cohort_monthly["avg_occupancy_rate_pct"].idxmin(), "month"])
+
+    peak_x0, peak_x1 = max(0.6, peak_m_num - 0.42), min(12.45, peak_m_num + 0.42)
     fig.add_vrect(
-        x0=5.5, x1=8.5,
-        fillcolor="#70449a", opacity=0.06, line_width=0,
+        x0=peak_x0, x1=peak_x1,
+        fillcolor="#70449a", opacity=0.13, line_width=0,
         layer="below",
     )
     fig.add_annotation(
-        x=7.0, y=1.02, xref="x", yref="paper",
-        text="Summer Peak (Jun–Aug)",
+        x=(peak_x0 + peak_x1) / 2.0, y=1.02, xref="x", yref="paper",
+        text=f"<b>Peak ({MONTH_LABELS[peak_m_num - 1]})</b>",
         showarrow=False,
         yanchor="bottom",
-        font=dict(size=11, color="#70449a"),
+        font=dict(size=11.5, color="#70449a"),
     )
-    fig.add_vrect(
-        x0=11.5, x1=12.45,
-        fillcolor="#C46D85", opacity=0.07, line_width=0,
-        layer="below",
-    )
-    fig.add_annotation(
-        x=11.98, y=1.02, xref="x", yref="paper",
-        text="Holiday",
-        showarrow=False,
-        yanchor="bottom",
-        font=dict(size=11, color="#9E4E67"),
-    )
+
+    if low_m_num != peak_m_num:
+        low_x0, low_x1 = max(0.6, low_m_num - 0.42), min(12.45, low_m_num + 0.42)
+        fig.add_vrect(
+            x0=low_x0, x1=low_x1,
+            fillcolor="#4F9A8A", opacity=0.14, line_width=0,
+            layer="below",
+        )
+        fig.add_annotation(
+            x=(low_x0 + low_x1) / 2.0, y=1.02, xref="x", yref="paper",
+            text=f"<b>Quietest ({MONTH_LABELS[low_m_num - 1]})</b>",
+            showarrow=False,
+            yanchor="bottom",
+            font=dict(size=11.5, color="#3D7D6F"),
+        )
 
     # 2. Subtle Filtered Cohort Min–Max Shaded Band + Cohort Average Reference Line
     if len(filtered_meta) > 1:
