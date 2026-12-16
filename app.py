@@ -5,7 +5,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import math
-from dash import Dash, dcc, html, dash_table, Input, Output, State, ALL, ctx, no_update
+from dash import Dash, dcc, html, dash_table, Input, Output, State
 
 from Team3_safety_score_analysis import heatmap_section, register_heatmap
 from seasonal_trend import (
@@ -431,7 +431,7 @@ all_district_options = sorted(
     set(df.district.dropna().unique()) | set(seasonal_meta['boroughs'])
 )
 priority_facilities_list = [
-    (int(row['factor_id']), row['factor_name'])
+    (int(row['factor_id']), row['factor_name'], row['category'])
     for _, row in seasonal_meta['facilities_df'].iterrows()
 ]
 priority_weight_lookup = dict(
@@ -442,115 +442,30 @@ priority_weight_lookup = dict(
 )
 
 
-def priority_status_label(selected_ids):
-    n = len([int(x) for x in (selected_ids or [])][:5])
-    if n == 0:
-        return '0 / 5 selected (default Top 5 active)'
-    return f'{n} / 5 selected'
-
-
-def build_priority_chip_grid(selected_ids):
-    """Render all 10 facilities as click-in-order chips (1st clicked = #1, 2nd = #2, ...)."""
+def build_priority_dropdown_options(selected_ids):
+    """Build Top-5 dropdown options with live rank/weight badges in selection order."""
     active = [int(x) for x in (selected_ids or [])][:5]
     raw_w = [priority_weight_lookup.get(rank, 0.10) for rank in range(1, len(active) + 1)]
     total_w = sum(raw_w) or 1.0
     is_full = len(active) >= 5
 
-    chips = []
-    for fid, name in priority_facilities_list:
+    options = []
+    for fid, name, category in priority_facilities_list:
         if fid in active:
             idx = active.index(fid)
             pct = round(raw_w[idx] / total_w * 100)
-            chips.append(
-                html.Button(
-                    [
-                        html.Span(
-                            f'#{idx + 1} · {pct}%',
-                            style={
-                                'backgroundColor': PURPLE,
-                                'color': 'white',
-                                'borderRadius': '999px',
-                                'padding': '2px 7px',
-                                'fontSize': '0.73rem',
-                                'fontWeight': '700',
-                                'whiteSpace': 'nowrap',
-                            }
-                        ),
-                        html.Span(
-                            name,
-                            style={
-                                'fontSize': '0.81rem',
-                                'fontWeight': '600',
-                                'color': '#2a2135',
-                            }
-                        ),
-                    ],
-                    id={'type': 'prio-chip', 'fid': fid},
-                    n_clicks=0,
-                    title='Click to remove from ranking',
-                    style={
-                        'display': 'inline-flex',
-                        'alignItems': 'center',
-                        'gap': '6px',
-                        'backgroundColor': '#f3eef8',
-                        'border': f'1.5px solid {PURPLE}',
-                        'borderRadius': '999px',
-                        'padding': '4px 10px 4px 5px',
-                        'cursor': 'pointer',
-                    },
-                )
-            )
+            options.append({
+                'label': f'#{idx + 1} ({pct}%) · {name}',
+                'value': fid,
+                'disabled': False,
+            })
         else:
-            next_rank = len(active) + 1
-            chips.append(
-                html.Button(
-                    [
-                        html.Span(
-                            '+',
-                            style={
-                                'color': '#8c809c',
-                                'fontWeight': '700',
-                                'fontSize': '0.82rem',
-                            }
-                        ),
-                        html.Span(
-                            name,
-                            style={
-                                'fontSize': '0.81rem',
-                                'fontWeight': '500',
-                                'color': '#52495e',
-                            }
-                        ),
-                    ],
-                    id={'type': 'prio-chip', 'fid': fid},
-                    n_clicks=0,
-                    disabled=is_full,
-                    title=(
-                        '5 selected — click a ranked chip or Clear to re-pick'
-                        if is_full else f'Click to assign as #{next_rank}'
-                    ),
-                    style={
-                        'display': 'inline-flex',
-                        'alignItems': 'center',
-                        'gap': '5px',
-                        'backgroundColor': 'white',
-                        'border': '1px solid #d8d0e2',
-                        'borderRadius': '999px',
-                        'padding': '4px 10px',
-                        'cursor': 'not-allowed' if is_full else 'pointer',
-                        'opacity': 0.48 if is_full else 1.0,
-                    },
-                )
-            )
-
-    return html.Div(
-        chips,
-        style={
-            'display': 'flex',
-            'flexWrap': 'wrap',
-            'gap': '7px',
-        }
-    )
+            options.append({
+                'label': f'{name} ({category})',
+                'value': fid,
+                'disabled': is_full,
+            })
+    return options
 
 initial_matches = filter_data(df, *DEFAULTS)
 initial_shortlist = (
@@ -582,7 +497,13 @@ def control(label, component):
             ),
             component
         ],
-        style={'minWidth': 0, 'padding': '6px 8px'}
+        style={
+            'minWidth': 0,
+            'padding': '6px 8px',
+            'display': 'flex',
+            'flexDirection': 'column',
+            'justifyContent': 'space-between',
+        }
     )
 
 
@@ -682,78 +603,23 @@ app.layout = html.Main(
                             )
                         ),
 
-                        html.Div(
-                            [
-                                html.Div(
-                                    [
-                                        html.Label(
-                                            'Top 5 priority safety facilities '
-                                            '(click in order: 1st = #1, 2nd = #2 ...)',
-                                            style={
-                                                'fontSize': '0.9rem',
-                                                'fontWeight': '600',
-                                                'color': '#3b3344',
-                                                'margin': 0,
-                                            }
-                                        ),
-                                        html.Div(
-                                            [
-                                                html.Span(
-                                                    priority_status_label(DEFAULT_PRIORITY_FACTORS),
-                                                    id='priority-status-text',
-                                                    style={
-                                                        'fontSize': '0.8rem',
-                                                        'color': '#625b69',
-                                                        'fontWeight': '600',
-                                                    }
-                                                ),
-                                                html.Button(
-                                                    'Clear',
-                                                    id='clear-priority',
-                                                    n_clicks=0,
-                                                    style={
-                                                        'backgroundColor': 'white',
-                                                        'color': PURPLE,
-                                                        'border': '1px solid #cbbad9',
-                                                        'borderRadius': '6px',
-                                                        'padding': '2px 9px',
-                                                        'fontSize': '0.78rem',
-                                                        'fontWeight': '600',
-                                                        'cursor': 'pointer',
-                                                    }
-                                                ),
-                                            ],
-                                            style={
-                                                'display': 'inline-flex',
-                                                'alignItems': 'center',
-                                                'gap': '8px',
-                                            }
-                                        ),
-                                    ],
-                                    style={
-                                        'display': 'flex',
-                                        'justifyContent': 'space-between',
-                                        'alignItems': 'center',
-                                        'flexWrap': 'wrap',
-                                        'gap': '8px',
-                                        'marginBottom': '8px',
-                                    }
-                                ),
-                                dcc.Store(
-                                    id='priority-factors',
-                                    data=DEFAULT_PRIORITY_FACTORS,
-                                ),
-                                html.Div(
-                                    build_priority_chip_grid(DEFAULT_PRIORITY_FACTORS),
-                                    id='priority-chip-grid',
-                                ),
-                            ],
-                            style={'minWidth': 0, 'padding': '6px 8px'}
+                        control(
+                            'Top 5 priority safety facilities '
+                            '(select in order: 1st = #1 · 30% → 5th = #5 · 10%)',
+                            dcc.Dropdown(
+                                options=build_priority_dropdown_options(DEFAULT_PRIORITY_FACTORS),
+                                value=DEFAULT_PRIORITY_FACTORS,
+                                multi=True,
+                                clearable=True,
+                                closeOnSelect=False,
+                                placeholder='Click facilities in priority order (#1 to #5)...',
+                                id='priority-factors',
+                            )
                         ),
                     ],
                     style={
                         'display': 'grid',
-                        'gridTemplateColumns': 'minmax(220px, 1fr) minmax(360px, 2.8fr)',
+                        'gridTemplateColumns': 'minmax(220px, 1fr) minmax(360px, 2.4fr)',
                         'gap': '16px',
                         'marginBottom': '12px',
                     }
@@ -1148,51 +1014,24 @@ def update_dashboard(budget, district, safety, distance):
     Output('safety', 'value'),
     Output('distance', 'value'),
     Output('area-safety', 'value'),
+    Output('priority-factors', 'value'),
 
     Input('reset', 'n_clicks'),
 
     prevent_initial_call=True
 )
 def reset_filters(n):
-    return (*DEFAULTS, DEFAULT_AREA_SAFETY)
+    return (*DEFAULTS, DEFAULT_AREA_SAFETY, DEFAULT_PRIORITY_FACTORS)
 
 
-# Update click-in-order Top 5 priority facilities (1st click = #1, 2nd = #2, ...).
+# Update Top 5 dropdown option labels with live #1..#5 rank & weight and enforce max 5.
 @app.callback(
-    Output('priority-factors', 'data'),
-    Input({'type': 'prio-chip', 'fid': ALL}, 'n_clicks'),
-    Input('clear-priority', 'n_clicks'),
-    Input('reset', 'n_clicks'),
-    State('priority-factors', 'data'),
+    Output('priority-factors', 'options'),
+    Input('priority-factors', 'value'),
     prevent_initial_call=True,
 )
-def update_priority_factors(chip_clicks, _clear_clicks, _reset_clicks, current_ids):
-    tid = ctx.triggered_id
-    if tid == 'reset':
-        return list(DEFAULT_PRIORITY_FACTORS)
-    if tid == 'clear-priority':
-        return []
-    if isinstance(tid, dict) and ctx.triggered and ctx.triggered[0].get('value'):
-        fid = int(tid['fid'])
-        vals = [int(x) for x in (current_ids or [])][:5]
-        if fid in vals:
-            vals.remove(fid)
-            return vals
-        if len(vals) < 5:
-            vals.append(fid)
-            return vals
-    return no_update
-
-
-# Refresh ranked chips and selection counter whenever priority order changes.
-@app.callback(
-    Output('priority-chip-grid', 'children'),
-    Output('priority-status-text', 'children'),
-    Input('priority-factors', 'data'),
-    prevent_initial_call=True,
-)
-def render_priority_chips(selected_ids):
-    return build_priority_chip_grid(selected_ids), priority_status_label(selected_ids)
+def update_priority_dropdown_options(selected_ids):
+    return build_priority_dropdown_options(selected_ids)
 
 
 
@@ -1278,7 +1117,7 @@ register_seasonal_callbacks(
     facility_safety_input=("safety", "value"),
     budget_input=("budget", "value"),
     distance_input=("distance", "value"),
-    priority_factors_input=("priority-factors", "data"),
+    priority_factors_input=("priority-factors", "value"),
     matched_badge_output=None,
     distance_unit="meters",
 )
