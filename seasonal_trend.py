@@ -48,14 +48,14 @@ MONTH_LABELS = [
     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ]
 
-# Purple-anchored high-contrast palette matching the team dashboard
-LINE_COLORS = ["#6D28D9", "#0D9488", "#EA580C", "#2563EB", "#DB2777"]
+# Cohesive plum-and-botanical muted palette harmonized with dashboard primary (#70449a)
+LINE_COLORS = ["#70449a", "#4F9A8A", "#C46D85", "#5B76A8", "#C89B54"]
 
 DEMAND_PROFILE_ORDER = [
     "Summer Peak",
+    "Off-Peak Value",
     "Holiday Driven",
     "Business Steady",
-    "Off-Peak Value",
 ]
 
 
@@ -437,10 +437,10 @@ def load_filtered_seasonal_data(
 
 def pick_default_representative_listings(
     filtered_meta_df: pd.DataFrame,
-    max_listings: int = 4,
+    max_listings: int = 3,
 ) -> list[str]:
     """
-    From the filtered accommodations, pick up to 4 contrasting demand_profile
+    From the filtered accommodations, pick up to 3 contrasting demand_profile
     representatives (favoring the highest facility safety score within each profile).
     """
     if filtered_meta_df.empty:
@@ -476,7 +476,6 @@ def compute_seasonal_insights(
             "peak_month_text": "No matching stays",
             "offpeak_month_text": "Relax a filter to view trends",
             "price_swing_text": "—",
-            "summer_escape_text": "—",
         }
 
     peak_row = cohort_monthly.loc[cohort_monthly["avg_occupancy_rate_pct"].idxmax()]
@@ -489,30 +488,11 @@ def compute_seasonal_insights(
     max_p = float(cohort_monthly["avg_seasonal_price_gbp"].max())
     swing_pct = ((max_p - min_p) / min_p * 100.0) if min_p > 0 else 0.0
 
-    summer_df = (
-        seasonal_df[seasonal_df["month"].isin([6, 7, 8])]
-        .groupby(["listing_name", "facility_safety_score", "walk_time_min"], as_index=False)
-        .agg(
-            summer_occ=("occupancy_rate_pct", "mean"),
-            summer_price=("avg_seasonal_price_gbp", "mean"),
-        )
-        .sort_values(["summer_occ", "summer_price"], ascending=[True, True])
-    )
-    if not summer_df.empty:
-        best = summer_df.iloc[0]
-        summer_escape = (
-            f"{best['listing_name']} "
-            f"({best['summer_occ']:.1f}% · £{best['summer_price']:.0f}/nt · Fac {best['facility_safety_score']:.1f})"
-        )
-    else:
-        summer_escape = "—"
-
     return {
         "matched_count_text": f"{n_matched} matching stay{'s' if n_matched != 1 else ''}",
         "peak_month_text": f"{peak_m} ({peak_row['avg_occupancy_rate_pct']:.1f}% avg · up to {peak_row['max_occupancy_rate_pct']:.0f}%)",
         "offpeak_month_text": f"{low_m} ({low_row['avg_occupancy_rate_pct']:.1f}% avg · £{low_row['avg_seasonal_price_gbp']:.0f}/nt)",
         "price_swing_text": f"+{swing_pct:.0f}% (£{min_p:.0f} → £{max_p:.0f}/nt)",
-        "summer_escape_text": summer_escape,
     }
 
 
@@ -532,7 +512,7 @@ def build_seasonal_trend_figure(
     unknown_score: Optional[float] = None,
     selected_listings: Optional[Sequence[str]] = None,
     metric: str = "occupancy",
-    show_market_baseline: bool = True,
+    show_market_baseline: bool = False,
 ) -> go.Figure:
     """
     Build the Peak Seasonal Trend Plotly Figure fully synchronized with all global filters.
@@ -558,19 +538,22 @@ def build_seasonal_trend_figure(
     else:
         area_label = "All London Boroughs"
 
-    # Build concise active-filter subtitle badge
+    # Build concise active-filter subtitle badge (only show narrowed filters to reduce noise)
     filter_tags = [f"{len(filtered_meta)} matching stays"]
-    if budget_range is not None:
-        filter_tags.append(f"Budget £{int(budget_range[0])}–£{int(budget_range[1])}")
-    if area_safety_range is not None:
-        filter_tags.append(f"Area Safety {area_safety_range[0]:.1f}–{area_safety_range[1]:.1f}")
-    if facility_safety_range is not None:
-        filter_tags.append(f"Facility Safety {facility_safety_range[0]:.1f}–{facility_safety_range[1]:.1f}")
-    if max_distance_m is not None:
-        filter_tags.append(f"Tube <= {int(max_distance_m)}m ({max_distance_m / 80:.0f}m walk)")
+    if budget_range is not None and (budget_range[0] > 0 or budget_range[1] < 300):
+        if budget_range[0] <= 0:
+            filter_tags.append(f"Budget ≤ £{int(budget_range[1])}")
+        else:
+            filter_tags.append(f"Budget £{int(budget_range[0])}–£{int(budget_range[1])}")
+    if area_safety_range is not None and (area_safety_range[0] > 0 or area_safety_range[1] < 10):
+        filter_tags.append(f"Area Safety ≥ {area_safety_range[0]:.1f}")
+    if facility_safety_range is not None and (facility_safety_range[0] > 0 or facility_safety_range[1] < 10):
+        filter_tags.append(f"Facility Safety ≥ {facility_safety_range[0]:.1f}")
+    if max_distance_m is not None and max_distance_m < 3000:
+        filter_tags.append(f"Tube ≤ {int(max_distance_m)}m")
     elif max_walk_min is not None:
-        filter_tags.append(f"Tube <= {max_walk_min:.0f} min walk")
-    subtitle_text = "  •  ".join(filter_tags)
+        filter_tags.append(f"Tube ≤ {max_walk_min:.0f} min walk")
+    subtitle_text = "  ·  ".join(filter_tags)
 
     fig = go.Figure()
 
@@ -610,35 +593,43 @@ def build_seasonal_trend_figure(
     if selected_listings:
         target_listings = [n for n in selected_listings if n in valid_names][:5]
         if not target_listings:
-            target_listings = pick_default_representative_listings(filtered_meta, max_listings=4)
+            target_listings = pick_default_representative_listings(filtered_meta, max_listings=3)
     else:
-        target_listings = pick_default_representative_listings(filtered_meta, max_listings=4)
+        target_listings = pick_default_representative_listings(filtered_meta, max_listings=3)
 
-    # 1. Peak Season Shaded Zones (Jun-Aug Summer Peak & Dec Holiday)
+    # 1. Subtle Peak Season Shaded Zones (labels lifted above data area to avoid overlap)
     fig.add_vrect(
         x0=5.5, x1=8.5,
-        fillcolor="#EDE9FE", opacity=0.45, line_width=0,
-        annotation_text="Summer Peak (Jun–Aug)",
-        annotation_position="top left",
-        annotation_font=dict(size=11, color="#5B21B6"),
+        fillcolor="#70449a", opacity=0.06, line_width=0,
         layer="below",
+    )
+    fig.add_annotation(
+        x=7.0, y=1.02, xref="x", yref="paper",
+        text="Summer Peak (Jun–Aug)",
+        showarrow=False,
+        yanchor="bottom",
+        font=dict(size=11, color="#70449a"),
     )
     fig.add_vrect(
         x0=11.5, x1=12.45,
-        fillcolor="#FCE7F3", opacity=0.45, line_width=0,
-        annotation_text="Holiday",
-        annotation_position="top left",
-        annotation_font=dict(size=11, color="#9D174D"),
+        fillcolor="#C46D85", opacity=0.07, line_width=0,
         layer="below",
     )
+    fig.add_annotation(
+        x=11.98, y=1.02, xref="x", yref="paper",
+        text="Holiday",
+        showarrow=False,
+        yanchor="bottom",
+        font=dict(size=11, color="#9E4E67"),
+    )
 
-    # 2. Filtered Cohort Min–Max Shaded Range + Filtered Cohort Average
+    # 2. Subtle Filtered Cohort Min–Max Shaded Band + Cohort Average Reference Line
     if len(filtered_meta) > 1:
         fig.add_trace(go.Scatter(
             x=cohort_monthly["month"],
             y=cohort_monthly[y_max_col],
             mode="lines",
-            line=dict(width=0),
+            line=dict(width=0, shape="spline", smoothing=0.45),
             showlegend=False,
             hoverinfo="skip",
         ))
@@ -646,28 +637,28 @@ def build_seasonal_trend_figure(
             x=cohort_monthly["month"],
             y=cohort_monthly[y_min_col],
             mode="lines",
-            line=dict(width=0),
+            line=dict(width=0, shape="spline", smoothing=0.45),
             fill="tonexty",
-            fillcolor="rgba(124, 58, 237, 0.10)",
-            name=f"Filtered Cohort Range ({len(filtered_meta)} stays)",
+            fillcolor="rgba(112, 68, 154, 0.055)",
+            showlegend=False,
             hoverinfo="skip",
         ))
+        avg_hover = (
+            "<b>£%{customdata[1]:.0f}/nt</b> · %{customdata[0]:.1f}% occ (%{customdata[2]} stays)<extra>Cohort Avg</extra>"
+            if is_price else
+            "<b>%{customdata[0]:.1f}%</b> · £%{customdata[1]:.0f}/nt (%{customdata[2]} stays)<extra>Cohort Avg</extra>"
+        )
         fig.add_trace(go.Scatter(
             x=cohort_monthly["month"],
             y=cohort_monthly[y_avg_col],
             mode="lines",
-            line=dict(color="#334155", width=2.2, dash="dash"),
-            name=f"Filtered Cohort Avg ({len(filtered_meta)} stays)",
+            line=dict(color="#8C8299", width=1.8, dash="dash", shape="spline", smoothing=0.45),
+            name=f"Cohort Avg ({len(filtered_meta)} stays)",
             customdata=cohort_monthly[["avg_occupancy_rate_pct", "avg_seasonal_price_gbp", "listing_count"]],
-            hovertemplate=(
-                "<b>Filtered Cohort Avg</b> (%{customdata[2]} stays)<br>"
-                "Avg Occupancy: %{customdata[0]:.1f}%<br>"
-                "Avg Price: £%{customdata[1]:.0f}/night"
-                "<extra></extra>"
-            ),
+            hovertemplate=avg_hover,
         ))
 
-    # 3. Optional Unfiltered Market Baseline (only show if filters narrowed the pool)
+    # 3. Optional Unfiltered Market Baseline (disabled by default to keep chart clean)
     if (
         show_market_baseline
         and not market_monthly.empty
@@ -677,32 +668,37 @@ def build_seasonal_trend_figure(
             x=market_monthly["month"],
             y=market_monthly[y_avg_col],
             mode="lines",
-            line=dict(color="#94A3B8", width=1.6, dash="dot"),
-            name=f"{area_label} Overall Avg (Unfiltered)",
+            line=dict(color="#CBD5E1", width=1.5, dash="dot", shape="spline", smoothing=0.45),
+            name=f"{area_label} Overall Avg",
             customdata=market_monthly[["avg_occupancy_rate_pct", "avg_seasonal_price_gbp", "listing_count"]],
             hovertemplate=(
-                f"<b>{area_label} Overall Avg</b> (%{{customdata[2]}} stays)<br>"
-                "Avg Occupancy: %{customdata[0]:.1f}%<br>"
-                "Avg Price: £%{customdata[1]:.0f}/night"
-                "<extra></extra>"
+                "%{customdata[0]:.1f}% · £%{customdata[1]:.0f}/nt (%{customdata[2]} stays)"
+                f"<extra>{area_label} Avg</extra>"
             ),
         ))
 
-    # 4. Individual Filtered Accommodation Lines (Hover includes ALL global dimensions!)
+    # 4. Individual Filtered Accommodation Lines (crisp 1-line unified hover!)
     for idx, name in enumerate(target_listings):
         sub = seasonal_df[seasonal_df["listing_name"] == name].sort_values("month")
         if sub.empty:
             continue
         prof = sub["demand_profile"].iloc[0]
         color = LINE_COLORS[idx % len(LINE_COLORS)]
+        stay_hover = (
+            "<b>£%{customdata[1]:.0f}/nt</b> · %{customdata[0]:.1f}% occ · Fac %{customdata[6]:.1f} · %{customdata[3]}"
+            f"<extra>{name}</extra>"
+            if is_price else
+            "<b>%{customdata[0]:.1f}%</b> · £%{customdata[1]:.0f}/nt · Fac %{customdata[6]:.1f} · %{customdata[3]}"
+            f"<extra>{name}</extra>"
+        )
 
         fig.add_trace(go.Scatter(
             x=sub["month"],
             y=sub[y_acc_col],
             mode="lines+markers",
-            name=f"{name} ({prof})",
-            line=dict(color=color, width=2.8),
-            marker=dict(size=6.5, line=dict(width=1, color="#FFFFFF")),
+            name=f"{name} · {prof}",
+            line=dict(color=color, width=2.8, shape="spline", smoothing=0.45),
+            marker=dict(size=6, color=color, line=dict(width=1.5, color="#FFFFFF")),
             customdata=sub[[
                 "occupancy_rate_pct",
                 "avg_seasonal_price_gbp",
@@ -716,65 +712,70 @@ def build_seasonal_trend_figure(
                 "walk_time_min",
                 "nightly_price",
             ]],
-            hovertemplate=(
-                f"<b>{name}</b> (%{{customdata[4]}})<br>"
-                "Occupancy: <b>%{customdata[0]:.1f}%</b> (%{customdata[2]}) · "
-                "Seasonal Price: <b>£%{customdata[1]:.0f}/nt</b> (Base £%{customdata[10]:.0f})<br>"
-                "Safety: Area %{customdata[5]:.1f} | Facility %{customdata[6]:.1f} · "
-                "Tube: %{customdata[7]} (%{customdata[8]:.0f}m / %{customdata[9]:.0f} min walk)<br>"
-                "Pattern: %{customdata[3]}"
-                "<extra></extra>"
-            ),
+            hovertemplate=stay_hover,
         ))
 
-    # 5. Layout
+    # 5. Clean Magazine-Style Layout
     if is_price:
-        title_metric = "Seasonal Nightly Price Trend (£ GBP)"
+        title_metric = "Seasonal Nightly Price Trend (£)"
         yaxis_cfg = dict(
-            title="Estimated Seasonal Price (£ / night)",
+            title="Estimated Price (£ / night)",
             tickprefix="£",
-            gridcolor="#E2E8F0",
+            gridcolor="#F1F5F9",
+            griddash="dot",
             zeroline=False,
+            showline=False,
         )
     else:
-        title_metric = "Peak Seasonal Occupancy Trend (%)"
+        title_metric = "Monthly Occupancy Rate (%)"
         yaxis_cfg = dict(
-            title="Monthly Occupancy Rate (%)",
-            range=[18, 104],
+            title="Occupancy Rate (%)",
+            range=[15, 106],
             ticksuffix="%",
-            dtick=15,
-            gridcolor="#E2E8F0",
+            dtick=20,
+            gridcolor="#F1F5F9",
+            griddash="dot",
             zeroline=False,
+            showline=False,
         )
 
     fig.update_layout(
         title=dict(
-            text=f"{title_metric} — {area_label}<br><sup style='color:#64748B'>{subtitle_text}</sup>",
-            font=dict(size=16, color="#1E1B4B"),
-            x=0.01,
+            text=f"{title_metric} — {area_label}<br><sup style='color:#64748B;font-weight:400'>{subtitle_text}  ·  Shaded band = cohort min–max</sup>",
+            font=dict(size=15, color="#302b36"),
+            x=0.0,
+            y=0.97,
         ),
         xaxis=dict(
             tickmode="array",
             tickvals=list(range(1, 13)),
             ticktext=MONTH_LABELS,
-            title="Month (2025 Seasonality Benchmark)",
+            title="",
             showgrid=False,
-            range=[0.6, 12.5],
+            showline=True,
+            linecolor="#E2E8F0",
+            range=[0.6, 12.45],
         ),
         yaxis=yaxis_cfg,
         hovermode="x unified",
+        hoverlabel=dict(
+            bgcolor="rgba(255,255,255,0.97)",
+            bordercolor="#dfd5ec",
+            font=dict(size=12, color="#1E293B"),
+        ),
         template="plotly_white",
         plot_bgcolor="#FFFFFF",
         paper_bgcolor="#FFFFFF",
         legend=dict(
             orientation="h",
             yanchor="top",
-            y=-0.18,
+            y=-0.12,
             xanchor="left",
             x=0,
-            font=dict(size=11),
+            font=dict(size=11.5, color="#334155"),
+            tracegroupgap=8,
         ),
-        margin=dict(l=60, r=25, t=78, b=110),
+        margin=dict(l=58, r=20, t=88, b=72),
     )
 
     return fig
@@ -905,14 +906,14 @@ def build_seasonal_section(db_path: str | Path = DEFAULT_DB_PATH):
     from dash import dcc, html
 
     filtered_meta, seasonal_df, cohort_monthly, _ = load_filtered_seasonal_data(db_path=db_path)
-    default_picks = pick_default_representative_listings(filtered_meta, max_listings=4)
+    default_picks = pick_default_representative_listings(filtered_meta, max_listings=3)
     insights = compute_seasonal_insights(filtered_meta, seasonal_df, cohort_monthly)
 
     listing_options = [
         {
             "label": (
                 f"{r['listing_name']} ({r['neighborhood_name']} · £{r['nightly_price']:.0f} · "
-                f"Fac {r['facility_safety_score']:.1f} · {r['walk_time_min']:.0f}m walk)"
+                f"Fac {r['facility_safety_score']:.1f})"
             ),
             "value": r["listing_name"],
         }
@@ -921,19 +922,18 @@ def build_seasonal_section(db_path: str | Path = DEFAULT_DB_PATH):
 
     card_style = {
         "backgroundColor": "#FFFFFF",
-        "border": "1px solid #E2E8F0",
-        "borderRadius": "14px",
+        "border": "1px solid #e2dce8",
+        "borderRadius": "10px",
         "padding": "20px 24px",
-        "boxShadow": "0 4px 14px rgba(30, 27, 75, 0.06)",
-        "fontFamily": "Inter, system-ui, -apple-system, sans-serif",
+        "fontFamily": "Arial, sans-serif",
     }
     kpi_style = {
         "flex": "1",
         "minWidth": "190px",
-        "backgroundColor": "#F8FAFC",
-        "border": "1px solid #E2E8F0",
-        "borderLeft": "4px solid #7C3AED",
-        "borderRadius": "10px",
+        "backgroundColor": "#faf8fc",
+        "border": "1px solid #e9e2f0",
+        "borderLeft": "3px solid #70449a",
+        "borderRadius": "8px",
         "padding": "10px 14px",
     }
 
@@ -944,23 +944,23 @@ def build_seasonal_section(db_path: str | Path = DEFAULT_DB_PATH):
             html.Div(
                 style={"marginBottom": "14px"},
                 children=[
-                    html.H3(
-                        "4. Peak Seasonal Trend — When to Book Your Filtered Stays",
-                        style={"margin": "0 0 4px 0", "color": "#1E1B4B", "fontSize": "19px"},
+                    html.H2(
+                        "Peak Seasonal Trend — When to Book Your Filtered Stays",
+                        style={"margin": "0 0 4px 0", "color": "#302b36"},
                     ),
                     html.P(
-                        "Automatically synced with your Neighborhood, Safety Scores, Budget, Tube Distance, and Top-5 Priority Facilities.",
-                        style={"margin": "0", "color": "#64748B", "fontSize": "13px"},
+                        "2025 seasonality benchmark · Synced with your Shared Filters. Compare up to 5 stays (3 contrasting profiles shown by default).",
+                        style={"margin": "0", "color": "#625b69", "fontSize": "0.9rem"},
                     ),
                 ],
             ),
             html.Div(
-                style={"display": "flex", "flexWrap": "wrap", "gap": "14px", "alignItems": "flex-end", "marginBottom": "16px"},
+                style={"display": "flex", "flexWrap": "wrap", "gap": "14px", "alignItems": "flex-end", "marginBottom": "14px"},
                 children=[
                     html.Div(
                         style={"minWidth": "320px", "flex": "2.4"},
                         children=[
-                            html.Label("Compare Matching Accommodations (up to 5)", style={"fontSize": "12px", "fontWeight": "600", "color": "#475569"}),
+                            html.Label("Compare Matching Accommodations (up to 5)", style={"fontSize": "12px", "fontWeight": "600", "color": "#475569", "display": "block", "marginBottom": "6px"}),
                             dcc.Dropdown(
                                 id="seasonal-listing-dropdown",
                                 options=listing_options,
@@ -991,31 +991,27 @@ def build_seasonal_section(db_path: str | Path = DEFAULT_DB_PATH):
             ),
             html.Div(
                 id="seasonal-kpi-row",
-                style={"display": "flex", "flexWrap": "wrap", "gap": "12px", "marginBottom": "14px"},
+                style={"display": "flex", "flexWrap": "wrap", "gap": "12px", "marginBottom": "12px"},
                 children=[
-                    html.Div(style=kpi_style, children=[
-                        html.Div("Peak Demand Month", style={"fontSize": "11px", "color": "#64748B", "fontWeight": "600"}),
-                        html.Div(insights["peak_month_text"], id="kpi-peak-month", style={"fontSize": "13px", "fontWeight": "700", "color": "#5B21B6", "marginTop": "2px"}),
+                    html.Div(style={**kpi_style, "borderLeft": "3px solid #70449a"}, children=[
+                        html.Div("Peak Demand Month", style={"fontSize": "11px", "color": "#625b69", "fontWeight": "600"}),
+                        html.Div(insights["peak_month_text"], id="kpi-peak-month", style={"fontSize": "13px", "fontWeight": "700", "color": "#70449a", "marginTop": "2px"}),
                     ]),
-                    html.Div(style=kpi_style, children=[
-                        html.Div("Quietest Off-Peak Month", style={"fontSize": "11px", "color": "#64748B", "fontWeight": "600"}),
-                        html.Div(insights["offpeak_month_text"], id="kpi-offpeak-month", style={"fontSize": "13px", "fontWeight": "700", "color": "#0F766E", "marginTop": "2px"}),
+                    html.Div(style={**kpi_style, "borderLeft": "3px solid #4F9A8A"}, children=[
+                        html.Div("Quietest Off-Peak Month", style={"fontSize": "11px", "color": "#625b69", "fontWeight": "600"}),
+                        html.Div(insights["offpeak_month_text"], id="kpi-offpeak-month", style={"fontSize": "13px", "fontWeight": "700", "color": "#3D7D6F", "marginTop": "2px"}),
                     ]),
-                    html.Div(style=kpi_style, children=[
-                        html.Div("Seasonal Price Swing", style={"fontSize": "11px", "color": "#64748B", "fontWeight": "600"}),
-                        html.Div(insights["price_swing_text"], id="kpi-price-swing", style={"fontSize": "13px", "fontWeight": "700", "color": "#1E293B", "marginTop": "2px"}),
-                    ]),
-                    html.Div(style=kpi_style, children=[
-                        html.Div("Calmest Summer Pick (Jun–Aug)", style={"fontSize": "11px", "color": "#64748B", "fontWeight": "600"}),
-                        html.Div(insights["summer_escape_text"], id="kpi-summer-escape", style={"fontSize": "13px", "fontWeight": "700", "color": "#1D4ED8", "marginTop": "2px"}),
+                    html.Div(style={**kpi_style, "borderLeft": "3px solid #9b74be"}, children=[
+                        html.Div("Seasonal Price Swing", style={"fontSize": "11px", "color": "#625b69", "fontWeight": "600"}),
+                        html.Div(insights["price_swing_text"], id="kpi-price-swing", style={"fontSize": "13px", "fontWeight": "700", "color": "#302b36", "marginTop": "2px"}),
                     ]),
                 ],
             ),
             dcc.Graph(
                 id="peak-seasonal-trend-chart",
                 figure=build_seasonal_trend_figure(db_path=db_path, selected_listings=default_picks),
-                config={"displayModeBar": True, "responsive": True},
-                style={"height": "480px"},
+                config={"displayModeBar": "hover", "displaylogo": False, "responsive": True},
+                style={"height": "460px"},
             ),
         ],
     )
@@ -1105,25 +1101,24 @@ def register_seasonal_callbacks(
             {
                 "label": (
                     f"{r['listing_name']} ({r['neighborhood_name']} · £{r['nightly_price']:.0f} · "
-                    f"Fac {r['facility_safety_score']:.1f} · {r['walk_time_min']:.0f}m walk)"
+                    f"Fac {r['facility_safety_score']:.1f})"
                 ),
                 "value": r["listing_name"],
             }
             for _, r in filtered_meta.iterrows()
         ]
-        default_picks = pick_default_representative_listings(filtered_meta, max_listings=4)
+        default_picks = pick_default_representative_listings(filtered_meta, max_listings=3)
         badge_txt = f"{len(filtered_meta)} / 132 stays matched"
         if matched_badge_output:
             return options, default_picks, badge_txt
         return options, default_picks
 
-    # Callback 2: Update Chart 4 figure + 4 dynamic KPI cards
+    # Callback 2: Update Chart 4 figure + 3 dynamic KPI cards
     @app.callback(
         Output("peak-seasonal-trend-chart", "figure"),
         Output("kpi-peak-month", "children"),
         Output("kpi-offpeak-month", "children"),
         Output("kpi-price-swing", "children"),
-        Output("kpi-summer-escape", "children"),
         *global_inputs,
         Input("seasonal-listing-dropdown", "value"),
         Input("seasonal-metric-radio", "value"),
@@ -1150,7 +1145,6 @@ def register_seasonal_callbacks(
             ins["peak_month_text"],
             ins["offpeak_month_text"],
             ins["price_swing_text"],
-            ins["summer_escape_text"],
         )
 
 
