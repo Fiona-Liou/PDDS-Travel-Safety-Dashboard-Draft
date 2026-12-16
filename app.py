@@ -5,7 +5,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import math
-from dash import Dash, dcc, html, dash_table, Input, Output, State
+from dash import Dash, dcc, html, dash_table, Input, Output, State, ctx, no_update
 
 from Team3_safety_score_analysis import heatmap_section, register_heatmap
 from seasonal_trend import (
@@ -430,8 +430,8 @@ DEFAULTS = (price_max, '__all__', 0, distance_max)
 all_district_options = sorted(
     set(df.district.dropna().unique()) | set(seasonal_meta['boroughs'])
 )
-priority_facilities_list = [
-    (int(row['factor_id']), row['factor_name'], row['category'])
+priority_slot_options = [
+    {'label': row['factor_name'], 'value': int(row['factor_id'])}
     for _, row in seasonal_meta['facilities_df'].iterrows()
 ]
 priority_weight_lookup = dict(
@@ -442,30 +442,39 @@ priority_weight_lookup = dict(
 )
 
 
-def build_priority_dropdown_options(selected_ids):
-    """Build Top-5 dropdown options with live rank/weight badges in selection order."""
-    active = [int(x) for x in (selected_ids or [])][:5]
-    raw_w = [priority_weight_lookup.get(rank, 0.10) for rank in range(1, len(active) + 1)]
-    total_w = sum(raw_w) or 1.0
-    is_full = len(active) >= 5
-
-    options = []
-    for fid, name, category in priority_facilities_list:
-        if fid in active:
-            idx = active.index(fid)
-            pct = round(raw_w[idx] / total_w * 100)
-            options.append({
-                'label': f'#{idx + 1} ({pct}%) · {name}',
-                'value': fid,
-                'disabled': False,
-            })
-        else:
-            options.append({
-                'label': f'{name} ({category})',
-                'value': fid,
-                'disabled': is_full,
-            })
-    return options
+def priority_rank_slot(rank, default_fid):
+    """Render one ranked Top-5 dropdown slot (#1 · 30% .. #5 · 10%)."""
+    pct = round(priority_weight_lookup.get(rank, 0.10) * 100)
+    return html.Div(
+        [
+            html.Div(
+                [
+                    html.Span(
+                        f'#{rank} · {pct}%',
+                        style={
+                            'backgroundColor': '#f3eef8',
+                            'color': PURPLE,
+                            'border': '1px solid #dfd5ec',
+                            'borderRadius': '999px',
+                            'padding': '1px 8px',
+                            'fontSize': '0.75rem',
+                            'fontWeight': '700',
+                        }
+                    ),
+                ],
+                style={'marginBottom': '6px'}
+            ),
+            dcc.Dropdown(
+                id=f'priority-rank-{rank}',
+                options=priority_slot_options,
+                value=int(default_fid),
+                clearable=False,
+                searchable=False,
+                style={'fontSize': '0.86rem'},
+            ),
+        ],
+        style={'minWidth': 0}
+    )
 
 initial_matches = filter_data(df, *DEFAULTS)
 initial_shortlist = (
@@ -559,70 +568,109 @@ app.layout = html.Main(
                 html.Div(
                     [
                         html.H2('Shared Filters', style={'margin': 0}),
-                        html.Button(
-                            'Reset filters',
-                            id='reset',
-                            n_clicks=0,
+                        html.Div(
+                            [
+                                html.Div(
+                                    [
+                                        html.Label(
+                                            'Neighborhood / District',
+                                            style={
+                                                'fontSize': '0.84rem',
+                                                'fontWeight': '600',
+                                                'color': '#3b3344',
+                                                'whiteSpace': 'nowrap',
+                                            }
+                                        ),
+                                        html.Div(
+                                            dcc.Dropdown(
+                                                options=[
+                                                    {
+                                                        'label': 'All districts',
+                                                        'value': '__all__'
+                                                    }
+                                                ] + [
+                                                    {'label': x, 'value': x}
+                                                    for x in all_district_options
+                                                ],
+                                                value=DEFAULTS[1],
+                                                clearable=False,
+                                                id='district'
+                                            ),
+                                            style={'width': '220px'}
+                                        ),
+                                    ],
+                                    style={
+                                        'display': 'inline-flex',
+                                        'alignItems': 'center',
+                                        'gap': '10px',
+                                    }
+                                ),
+                                html.Button(
+                                    'Reset filters',
+                                    id='reset',
+                                    n_clicks=0,
+                                    style={
+                                        'backgroundColor': '#f3eef8',
+                                        'color': PURPLE,
+                                        'border': f'1px solid {PURPLE}',
+                                        'borderRadius': '8px',
+                                        'padding': '7px 14px',
+                                        'fontWeight': '600',
+                                        'cursor': 'pointer',
+                                        'whiteSpace': 'nowrap',
+                                    }
+                                ),
+                            ],
                             style={
-                                'backgroundColor': '#f3eef8',
-                                'color': PURPLE,
-                                'border': f'1px solid {PURPLE}',
-                                'borderRadius': '8px',
-                                'padding': '6px 14px',
-                                'fontWeight': '600',
-                                'cursor': 'pointer',
+                                'display': 'flex',
+                                'flexWrap': 'wrap',
+                                'alignItems': 'center',
+                                'gap': '12px',
                             }
-                        )
+                        ),
                     ],
                     style={
                         'display': 'flex',
+                        'flexWrap': 'wrap',
                         'justifyContent': 'space-between',
                         'alignItems': 'center',
+                        'gap': '12px',
                         'marginBottom': '14px',
                     }
                 ),
 
-                # Row 1: District + Top 5 Priority Safety Facilities
+                # Row 1: Top 5 Priority Safety Facilities (5 equal ranked dropdown slots)
                 html.Div(
                     [
-                        control(
-                            'Neighborhood / District',
-                            dcc.Dropdown(
-                                options=[
-                                    {
-                                        'label': 'All districts',
-                                        'value': '__all__'
-                                    }
-                                ] + [
-                                    {'label': x, 'value': x}
-                                    for x in all_district_options
-                                ],
-                                value=DEFAULTS[1],
-                                clearable=False,
-                                id='district'
-                            )
-                        ),
-
-                        control(
+                        html.Label(
                             'Top 5 priority safety facilities '
-                            '(select in order: 1st = #1 · 30% → 5th = #5 · 10%)',
-                            dcc.Dropdown(
-                                options=build_priority_dropdown_options(DEFAULT_PRIORITY_FACTORS),
-                                value=DEFAULT_PRIORITY_FACTORS,
-                                multi=True,
-                                clearable=True,
-                                closeOnSelect=False,
-                                placeholder='Click facilities in priority order (#1 to #5)...',
-                                id='priority-factors',
-                            )
+                            '(pick any rank directly — selecting an existing item swaps positions)',
+                            style={
+                                'display': 'block',
+                                'fontSize': '0.9rem',
+                                'fontWeight': '600',
+                                'color': '#3b3344',
+                                'marginBottom': '8px',
+                            }
+                        ),
+                        dcc.Store(
+                            id='priority-factors',
+                            data=DEFAULT_PRIORITY_FACTORS,
+                        ),
+                        html.Div(
+                            [
+                                priority_rank_slot(rank, DEFAULT_PRIORITY_FACTORS[rank - 1])
+                                for rank in range(1, 6)
+                            ],
+                            style={
+                                'display': 'grid',
+                                'gridTemplateColumns':
+                                    'repeat(auto-fit, minmax(min(100%, 200px), 1fr))',
+                                'gap': '10px',
+                            }
                         ),
                     ],
-                    style={
-                        'display': 'grid',
-                        'gridTemplateColumns': 'minmax(220px, 1fr) minmax(360px, 2.4fr)',
-                        'gap': '16px',
-                        'marginBottom': '12px',
-                    }
+                    style={'padding': '4px 8px 14px 8px'}
                 ),
 
                 # Row 2: 4 Numeric Sliders (Budget, Facility Safety, Neighborhood Safety, Tube Distance)
@@ -1014,24 +1062,61 @@ def update_dashboard(budget, district, safety, distance):
     Output('safety', 'value'),
     Output('distance', 'value'),
     Output('area-safety', 'value'),
-    Output('priority-factors', 'value'),
 
     Input('reset', 'n_clicks'),
 
     prevent_initial_call=True
 )
 def reset_filters(n):
-    return (*DEFAULTS, DEFAULT_AREA_SAFETY, DEFAULT_PRIORITY_FACTORS)
+    return (*DEFAULTS, DEFAULT_AREA_SAFETY)
 
 
-# Update Top 5 dropdown option labels with live #1..#5 rank & weight and enforce max 5.
+# Sync the 5 ranked priority dropdowns with automatic swap on duplicate selection.
 @app.callback(
-    Output('priority-factors', 'options'),
-    Input('priority-factors', 'value'),
+    Output('priority-rank-1', 'value'),
+    Output('priority-rank-2', 'value'),
+    Output('priority-rank-3', 'value'),
+    Output('priority-rank-4', 'value'),
+    Output('priority-rank-5', 'value'),
+    Output('priority-factors', 'data'),
+    Input('priority-rank-1', 'value'),
+    Input('priority-rank-2', 'value'),
+    Input('priority-rank-3', 'value'),
+    Input('priority-rank-4', 'value'),
+    Input('priority-rank-5', 'value'),
+    Input('reset', 'n_clicks'),
+    State('priority-factors', 'data'),
     prevent_initial_call=True,
 )
-def update_priority_dropdown_options(selected_ids):
-    return build_priority_dropdown_options(selected_ids)
+def sync_priority_slots(r1, r2, r3, r4, r5, _reset_clicks, prev_order):
+    tid = ctx.triggered_id
+    if tid == 'reset':
+        res = list(DEFAULT_PRIORITY_FACTORS)
+        return (*res, res)
+
+    prev = [int(x) for x in (prev_order or DEFAULT_PRIORITY_FACTORS)][:5]
+    raw_vals = [r1, r2, r3, r4, r5]
+    new_vals = [int(v) if v is not None else prev[i] for i, v in enumerate(raw_vals)]
+
+    slot_map = {f'priority-rank-{i + 1}': i for i in range(5)}
+    changed_idx = slot_map.get(tid)
+    if changed_idx is None:
+        return (*[no_update] * 5, no_update)
+
+    chosen = new_vals[changed_idx]
+    old_val = prev[changed_idx]
+    updated = list(prev)
+    if chosen in updated and updated.index(chosen) != changed_idx:
+        other_idx = updated.index(chosen)
+        updated[other_idx] = old_val
+    updated[changed_idx] = chosen
+
+    outs = [
+        updated[i] if updated[i] != new_vals[i] else no_update
+        for i in range(5)
+    ]
+    store_out = updated if updated != prev else no_update
+    return (*outs, store_out)
 
 
 
@@ -1117,7 +1202,7 @@ register_seasonal_callbacks(
     facility_safety_input=("safety", "value"),
     budget_input=("budget", "value"),
     distance_input=("distance", "value"),
-    priority_factors_input=("priority-factors", "value"),
+    priority_factors_input=("priority-factors", "data"),
     matched_badge_output=None,
     distance_unit="meters",
 )
