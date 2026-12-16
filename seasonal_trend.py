@@ -128,13 +128,12 @@ def load_filter_metadata(db_path: str | Path = DEFAULT_DB_PATH) -> dict:
         )
 
         price_bounds = conn.execute(
-            "SELECT FLOOR(MIN(nightly_price)), CEIL(MAX(nightly_price)) FROM Accommodation;"
+            "SELECT MIN(nightly_price), MAX(nightly_price) FROM Accommodation;"
         ).fetchone()
-        # SQLite builds without math extension fallback
-        if price_bounds is None:
+        if price_bounds is None or price_bounds[0] is None or price_bounds[1] is None:
             min_p, max_p = 50, 300
         else:
-            min_p, max_p = int(price_bounds[0]), int(price_bounds[1])
+            min_p, max_p = math.floor(price_bounds[0]), math.ceil(price_bounds[1])
 
     default_top5_ids = (
         facilities[facilities["default_priority_rank"].notna()]
@@ -256,7 +255,7 @@ def load_accommodations_master(
         .agg(weighted_pts=("weighted_pts", "sum"), known_w=("known_w", "sum"))
     )
     score_agg["facility_safety_score"] = (
-        score_agg["weighted_pts"] / score_agg["known_w"].replace(0, pd.NA)
+        score_agg["weighted_pts"] / score_agg["known_w"].replace(0, float("nan"))
     ).astype(float).round(2)
     score_agg["evidence_coverage_pct"] = (score_agg["known_w"] * 100.0).round(1)
 
