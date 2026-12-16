@@ -8,11 +8,13 @@ import math
 from dash import Dash, dcc, html, dash_table, Input, Output, State
 
 from Team3_safety_score_analysis import heatmap_section, register_heatmap
+from seasonal_trend import build_seasonal_section, register_seasonal_callbacks
 
 # Keep the database and this Python file in the same folder.
 DB = Path(__file__).resolve().with_name(
     'female_solo_travel_safety_v2.db'
 )
+SEASONAL_DB = "london_safety_3nf_final.db"
 
 PURPLE = '#70449a'
 
@@ -171,92 +173,6 @@ def make_figure(df, max_budget, min_score, district, distance):
     )
 
     return fig
-
-
-# Transportation Accessibility chart
-def make_tube_component(matched):
-
-    if matched.empty:
-        return html.P(
-            'No matching accommodations. Try relaxing your filters.',
-            style={'color': '#777', 'padding': '20px'}
-        )
-
-    # Sort accommodations from nearest to farthest.
-    chart_df = matched.sort_values(
-        'distance_to_tube_m',
-        ascending=True,
-        kind='stable'
-    ).copy()
-
-    fig = px.bar(
-        chart_df,
-        x='distance_to_tube_m',
-        y='listing_name',
-        orientation='h',
-        custom_data=[
-            'nearest_tube_station',
-            'district',
-            'nightly_price',
-            'safety_score'
-        ],
-        labels={
-            'distance_to_tube_m': 'Distance to nearest Tube station (m)',
-            'listing_name': 'Accommodation'
-        }
-    )
-
-    fig.update_traces(
-        marker_color=PURPLE,
-        hovertemplate=(
-            '<b>%{y}</b><br>'
-            'Nearest Tube station: %{customdata[0]}<br>'
-            'District: %{customdata[1]}<br>'
-            'Distance: %{x:,.0f} m<br>'
-            'Nightly price: £%{customdata[2]:,.2f}<br>'
-            'Safety score: %{customdata[3]:.1f}/10'
-            '<extra></extra>'
-        )
-    )
-
-    # Put the nearest accommodation at the top.
-    fig.update_yaxes(
-        autorange='reversed',
-        title_text='',
-        automargin=True
-    )
-
-    fig.update_xaxes(
-        title_text='Distance to nearest Tube station (m)',
-        rangemode='tozero'
-    )
-
-    chart_height = max(
-        440,
-        min(1200, 28 * len(chart_df) + 140)
-    )
-
-    fig.update_layout(
-        template='plotly_white',
-        autosize=True,
-        height=chart_height,
-        margin=dict(l=180, r=30, t=30, b=65),
-        showlegend=False
-    )
-
-    return dcc.Graph(
-        figure=fig,
-        responsive=True,
-        style={
-            'width': '100%',
-            'minWidth': 0
-        },
-        config={
-            'displaylogo': False,
-            'responsive': True
-        }
-    )
-
 
 
 # Shortlist comparison: latest facility evidence plus review-reported concerns.
@@ -527,19 +443,6 @@ def control(label, component):
     )
 
 
-def placeholder(title, component_id):
-    return html.Section(
-        [
-            html.H2(title),
-            html.Div(
-                id=component_id,
-                style={'minHeight': '440px'}
-            )
-        ],
-        style=PANEL
-    )
-
-
 app.layout = html.Main(
     [
         html.H1(
@@ -774,12 +677,12 @@ app.layout = html.Main(
                     style=PANEL
                 ),
 
-                placeholder(
-                    'Tube Station Accessibility',
-                    'tube-placeholder'
-                ),
-
                 heatmap_section(PANEL),
+
+                html.Div(
+                    build_seasonal_section(db_path=SEASONAL_DB),
+                    style={'gridColumn': '1 / -1', 'minWidth': 0}
+                ),
 
                 html.Section(
                     [
@@ -900,7 +803,6 @@ app.layout = html.Main(
     Output('matching-listing', 'page_current'),
     Output('scatter', 'figure'),
     Output('scatter-match-count', 'children'),
-    Output('tube-placeholder', 'children'),
     Output('shared-matches', 'data'),
 
     Input('budget', 'value'),
@@ -952,9 +854,6 @@ def update_dashboard(budget, district, safety, distance):
         distance
     )
 
-    # Transportation chart uses the exact same filtered results.
-    tube_chart = make_tube_component(matched)
-
     shared_data = {
         'accommodation_ids': matched.accommodation_id.tolist(),
         'budget': budget,
@@ -970,7 +869,6 @@ def update_dashboard(budget, district, safety, distance):
         0,
         scatter_fig,
         count,
-        tube_chart,
         shared_data
     )
 
@@ -1063,6 +961,19 @@ register_heatmap(
     app,
     Input('shared-matches', 'data'),
     lambda matches, _rows: set(matches['accommodation_ids']) if matches else set(),
+)
+
+register_seasonal_callbacks(
+    app,
+    db_path=SEASONAL_DB,
+    borough_input=("district", "value"),
+    area_safety_input=None,
+    facility_safety_input=("safety", "value"),
+    budget_input=("budget", "value"),
+    distance_input=("distance", "value"),
+    priority_factors_input=None,
+    matched_badge_output=None,
+    distance_unit="meters",
 )
 
 if __name__ == '__main__':

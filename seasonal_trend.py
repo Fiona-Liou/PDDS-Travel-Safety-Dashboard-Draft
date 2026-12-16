@@ -61,6 +61,10 @@ DEMAND_PROFILE_ORDER = [
 
 def _connect(db_path: str | Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
     path = Path(db_path)
+    if not path.exists() and not path.is_absolute():
+        fallback = Path(__file__).resolve().parent / path
+        if fallback.exists():
+            path = fallback
     if not path.exists():
         raise FileNotFoundError(
             f"Database file not found: {path.resolve()}. "
@@ -87,13 +91,13 @@ def _normalize_borough_selection(
         return []
     if isinstance(selected_boroughs, str):
         cleaned = selected_boroughs.strip()
-        if not cleaned or cleaned.upper() in {"ALL", "ALL LONDON", "ALL LONDON BOROUGHS"}:
+        if not cleaned or cleaned.upper() in {"ALL", "__ALL__", "ALL LONDON", "ALL LONDON BOROUGHS"}:
             return []
         return [cleaned]
     out = [
         str(b).strip()
         for b in selected_boroughs
-        if b and str(b).strip().upper() not in {"ALL", "ALL LONDON", "ALL LONDON BOROUGHS"}
+        if b and str(b).strip().upper() not in {"ALL", "__ALL__", "ALL LONDON", "ALL LONDON BOROUGHS"}
     ]
     return out
 
