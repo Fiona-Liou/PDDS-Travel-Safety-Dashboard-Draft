@@ -2,22 +2,67 @@ from pathlib import Path
 import sqlite3
 from contextlib import closing
 import pandas as pd
+import numpy as np
 
 DB = Path(__file__).with_name('london_safety_3nf_final.db')
 
+
 def load_data():
-    with closing(sqlite3.connect(DB.as_uri()+'?mode=ro', uri=True)) as conn:
+    with closing(sqlite3.connect(DB.as_uri() + '?mode=ro', uri=True)) as conn:
+
         listings = pd.read_sql_query(
-            '''SELECT a.accommodation_id, a.listing_name,
-            a.nightly_price, a.neighborhood_id, n.name AS neighborhood_name,
-            s.neighborhood_safety_score FROM Accommodation as a
-            JOIN Neighborhood as n ON a.neighborhood_id = n.neighborhood_id
-            LEFT JOIN v_neighborhood_map_summary as s ON a.neighborhood_id=s.neighborhood_id
-            ''', conn)
-        evidence = pd.read_sql_query('SELECT * FROM v_latest_facility_evidence', conn)
-        factors = pd.read_sql_query("SELECT * FROM AccommodationSafetyFactor WHERE factor_type='FACILITY'", conn)
-        weights = pd.read_sql_query('SELECT * FROM SafetyPriorityWeight ORDER BY priority_rank', conn)
+            '''
+            SELECT
+                a.accommodation_id,
+                a.listing_name,
+                a.nightly_price,
+                a.neighborhood_id,
+                n.name AS neighborhood_name,
+                s.neighborhood_safety_score,
+                t.station_name,
+                a.latitude AS accommodation_lat,
+                a.longitude AS accommodation_lon,
+                t.latitude AS station_lat,
+                t.longitude AS station_lon
+            FROM Accommodation AS a
+            JOIN Neighborhood AS n ON a.neighborhood_id = n.neighborhood_id
+            LEFT JOIN v_neighborhood_map_summary AS s ON a.neighborhood_id = s.neighborhood_id
+            JOIN TubeStation AS t ON a.station_id = t.station_id
+            ''', conn
+        )
+
+        evidence = pd.read_sql_query(
+            'SELECT * FROM v_latest_facility_evidence', conn
+        )
+
+        factors = pd.read_sql_query(
+            "SELECT * FROM AccommodationSafetyFactor "
+            "WHERE factor_type='FACILITY'", conn
+        )
+
+        weights = pd.read_sql_query(
+            'SELECT * FROM SafetyPriorityWeight ORDER BY priority_rank',
+            conn
+        )
+
+    # Calculate straight-line distance using the Haversine formula
+    lat1 = np.radians(listings['accommodation_lat'])
+    lon1 = np.radians(listings['accommodation_lon'])
+    lat2 = np.radians(listings['station_lat'])
+    lon2 = np.radians(listings['station_lon'])
+
+    h = (
+        np.sin((lat2 - lat1) / 2) ** 2
+        + np.cos(lat1) * np.cos(lat2)
+        * np.sin((lon2 - lon1) / 2) ** 2
+    )
+
+    listings['distance_to_station_m'] = (
+        2 * 6371000 * np.arcsin(np.sqrt(h.clip(0, 1)))
+    ).round(0)
+
     return listings, evidence, factors, weights
+
 
 def default_priorities(factors):
     return factors.dropna(subset=['default_priority_rank']).sort_values('default_priority_rank').factor_id.tolist()

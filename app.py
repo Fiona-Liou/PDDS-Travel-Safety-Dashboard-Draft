@@ -7,6 +7,22 @@ import plotly.graph_objects as go
 import math
 from dash import Dash, dcc, html, dash_table, Input, Output, State, ctx, no_update
 
+from facility_safety_score import (
+    load_data as load_facility_data,
+    default_priorities,
+    calculate_scores,
+    matching_mask
+)
+
+from price_safetyscore_scatterplot import (
+    create_scatterplot,
+    scatter_layout
+)
+
+from safety_score_calculation_description import (
+    create_safetyscore_formula_description
+)
+
 from Team3_safety_score_analysis import heatmap_section, register_heatmap
 from seasonal_trend import (
     build_seasonal_section,
@@ -411,6 +427,7 @@ def get_shortlist_concerns(accommodation_ids):
 # One shared data source and one set of controls for every view.
 df = load_data()
 seasonal_meta = load_filter_metadata(SEASONAL_DB)
+facility_data = load_facility_data()
 
 price_max = max(
     300,
@@ -426,6 +443,26 @@ distance_max = max(
 DEFAULT_AREA_SAFETY = 0
 DEFAULT_PRIORITY_FACTORS = seasonal_meta['default_top5_ids']
 DEFAULTS = (price_max, '__all__', 0, distance_max)
+
+
+def get_personalized_data(priorities):
+    # Calculate facility safety scores based on the selected priorities.
+    scored = calculate_scores(facility_data, priorities)
+
+    # Keep column names compatible with the existing dashboard.
+    scored = scored.assign(
+        district=scored['neighborhood_name'],
+        safety_score=scored['facility_safety_score'],
+        data_coverage=scored['evidence_coverage_pct'],
+        nearest_tube_station=scored['station_name'],
+        distance_to_tube_m=scored['distance_to_station_m']
+    )
+
+    return scored
+
+
+
+
 
 all_district_options = sorted(
     set(df.district.dropna().unique()) | set(seasonal_meta['boroughs'])
@@ -534,27 +571,7 @@ app.layout = html.Main(
 
         html.Div(
             [
-                html.Strong(
-                    'Understanding the Safety Score (0–10)'
-                ),
-
-                html.P(
-                    'Safety Score = 10 × (confirmed facilities + '
-                    '0.8 × claimed facilities) / (confirmed + claimed '
-                    '+ reported absent facilities). The latest recorded '
-                    'status of each facility is used. Unknown facilities '
-                    'are excluded; data coverage shows the percentage '
-                    'of facilities with known status. Host reports are '
-                    'not independently verified.'
-                ),
-
-                html.P(
-                    'The absence of reported safety concerns does not '
-                    'guarantee safety. The score measures documented '
-                    'security facilities, not actual risk or crime. '
-                    'All accommodation data are synthetic and intended '
-                    'for educational purposes.'
-                )
+                create_safetyscore_formula_description(),
             ],
             style={
                 **PANEL,
@@ -829,35 +846,12 @@ app.layout = html.Main(
         # Dashboard visualizations
         html.Div(
             [
-                html.Section(
-                    [
-                        html.H2('Price vs. Safety Score'),
-
-                        html.P(id='scatter-match-count'),
-
-                        html.Small(
-                            'Purple points meet all four filters. '
-                            'Grey points remain visible for comparison. '
-                            'The shaded area shows only the price and '
-                            'safety thresholds.'
-                        ),
-
-                        dcc.Graph(
-                            id='scatter',
-                            responsive=True,
-                            style={
-                                'width': '100%',
-                                'height': '440px',
-                                'minWidth': 0
-                            },
-                            config={
-                                'displaylogo': False,
-                                'responsive': True
-                            }
-                        )
-                    ],
-                    style=PANEL
-                ),
+            html.Div(
+                [
+                    scatter_layout()
+                ],
+                style=PANEL
+            ),
 
                 heatmap_section(PANEL),
 
@@ -983,25 +977,56 @@ app.layout = html.Main(
     Output('listing-match-count', 'children'),
     Output('empty-message', 'children'),
     Output('matching-listing', 'page_current'),
-    Output('scatter', 'figure'),
-    Output('scatter-match-count', 'children'),
+    Output('price-safety-scatter', 'figure'),
+    Output('scatter-count', 'children'),
     Output('shared-matches', 'data'),
 
     Input('budget', 'value'),
     Input('district', 'value'),
     Input('safety', 'value'),
-    Input('distance', 'value')
+    Input('distance', 'value'),
+    Input('area-safety', 'value'),
+    Input('priority-factors', 'data')
 )
-def update_dashboard(budget, district, safety, distance):
 
-    matched = filter_data(
-        df,
-        budget,
-        district,
-        safety,
-        distance
+def update_dashboard(
+    budget, district, safety, distance,
+    area_safety, priorities
+):
+    # Recalculate facility safety scores using the selected priorities.
+    scored = get_personalized_data(
+        priorities or DEFAULT_PRIORITY_FACTORS
     )
 
+    # Convert the selected district name into neighborhood IDs.
+    if district == '__all__':
+        neighborhoods = None
+    else:
+        neighborhoods = scored.loc[
+            scored['neighborhood_name'].eq(district),
+            'neighborhood_id'
+        ].unique().tolist()
+
+    # The maximum slider position represents no distance limit.
+    max_distance = None if distance == distance_max else distance
+
+    # Apply all five shared filter conditions.
+    mask = matching_mask(
+        scored,
+        neighborhoods,
+        budget,
+        safety,
+        area_safety,
+        max_distance
+    )
+
+    matched = scored.loc[mask].sort_values(
+        'facility_safety_score',
+        ascending=False,
+        kind='stable'
+    )
+
+    # Prepare records for the matching accommodation table.
     columns = [
         'listing_name',
         'district',
@@ -1019,7 +1044,7 @@ def update_dashboard(budget, district, safety, distance):
     )
 
     count = (
-        f'{len(matched)} / {len(df)} '
+        f'{len(matched)} / {len(scored)} '
         'accommodations meet all filters'
     )
 
@@ -1028,20 +1053,25 @@ def update_dashboard(budget, district, safety, distance):
         if matched.empty else ''
     )
 
-    scatter_fig = make_figure(
-        df,
+    # Generate the scatterplot using the same filter conditions.
+    scatter_fig, scatter_count = create_scatterplot(
+        scored,
         budget,
+        neighborhoods,
         safety,
-        district,
-        distance
+        area_safety,
+        max_distance
     )
 
+    # Share matching accommodation IDs with other visualizations.
     shared_data = {
         'accommodation_ids': matched.accommodation_id.tolist(),
         'budget': budget,
         'district': district,
         'safety': safety,
-        'distance': distance
+        'distance': distance,
+        'area_safety': area_safety,
+        'priorities': priorities or DEFAULT_PRIORITY_FACTORS
     }
 
     return (
@@ -1050,9 +1080,10 @@ def update_dashboard(budget, district, safety, distance):
         message,
         0,
         scatter_fig,
-        count,
+        scatter_count,
         shared_data
     )
+
 
 
 # Reset all shared filters.
@@ -1208,4 +1239,4 @@ register_seasonal_callbacks(
 )
 
 if __name__ == '__main__':
-    app.run(debug=False)
+    app.run(debug=True)
