@@ -8,11 +8,17 @@ import math
 from dash import Dash, dcc, html, dash_table, Input, Output, State
 
 from Team3_safety_score_analysis import heatmap_section, register_heatmap
+from seasonal_trend import (
+    build_seasonal_section,
+    load_filter_metadata,
+    register_seasonal_callbacks,
+)
 
 # Keep the database and this Python file in the same folder.
 DB = Path(__file__).resolve().with_name(
     'female_solo_travel_safety_v2.db'
 )
+SEASONAL_DB = "london_safety_3nf_final.db"
 
 PURPLE = '#70449a'
 
@@ -171,92 +177,6 @@ def make_figure(df, max_budget, min_score, district, distance):
     )
 
     return fig
-
-
-# Transportation Accessibility chart
-def make_tube_component(matched):
-
-    if matched.empty:
-        return html.P(
-            'No matching accommodations. Try relaxing your filters.',
-            style={'color': '#777', 'padding': '20px'}
-        )
-
-    # Sort accommodations from nearest to farthest.
-    chart_df = matched.sort_values(
-        'distance_to_tube_m',
-        ascending=True,
-        kind='stable'
-    ).copy()
-
-    fig = px.bar(
-        chart_df,
-        x='distance_to_tube_m',
-        y='listing_name',
-        orientation='h',
-        custom_data=[
-            'nearest_tube_station',
-            'district',
-            'nightly_price',
-            'safety_score'
-        ],
-        labels={
-            'distance_to_tube_m': 'Distance to nearest Tube station (m)',
-            'listing_name': 'Accommodation'
-        }
-    )
-
-    fig.update_traces(
-        marker_color=PURPLE,
-        hovertemplate=(
-            '<b>%{y}</b><br>'
-            'Nearest Tube station: %{customdata[0]}<br>'
-            'District: %{customdata[1]}<br>'
-            'Distance: %{x:,.0f} m<br>'
-            'Nightly price: £%{customdata[2]:,.2f}<br>'
-            'Safety score: %{customdata[3]:.1f}/10'
-            '<extra></extra>'
-        )
-    )
-
-    # Put the nearest accommodation at the top.
-    fig.update_yaxes(
-        autorange='reversed',
-        title_text='',
-        automargin=True
-    )
-
-    fig.update_xaxes(
-        title_text='Distance to nearest Tube station (m)',
-        rangemode='tozero'
-    )
-
-    chart_height = max(
-        440,
-        min(1200, 28 * len(chart_df) + 140)
-    )
-
-    fig.update_layout(
-        template='plotly_white',
-        autosize=True,
-        height=chart_height,
-        margin=dict(l=180, r=30, t=30, b=65),
-        showlegend=False
-    )
-
-    return dcc.Graph(
-        figure=fig,
-        responsive=True,
-        style={
-            'width': '100%',
-            'minWidth': 0
-        },
-        config={
-            'displaylogo': False,
-            'responsive': True
-        }
-    )
-
 
 
 # Shortlist comparison: latest facility evidence plus review-reported concerns.
@@ -490,8 +410,63 @@ def get_shortlist_concerns(accommodation_ids):
 
 # One shared data source and one set of controls for every view.
 df = load_data()
+seasonal_meta = load_filter_metadata(SEASONAL_DB)
 
-DEFAULTS = (100, '__all__', 5, 500)
+price_max = max(
+    300,
+    math.ceil(df.nightly_price.max() / 10) * 10,
+    math.ceil(seasonal_meta['max_price'] / 10) * 10,
+)
+
+distance_max = max(
+    3200,
+    math.ceil(df.distance_to_tube_m.max() / 100) * 100,
+)
+
+DEFAULT_AREA_SAFETY = 0
+DEFAULT_PRIORITY_FACTORS = seasonal_meta['default_top5_ids']
+DEFAULTS = (price_max, '__all__', 0, distance_max)
+
+all_district_options = sorted(
+    set(df.district.dropna().unique()) | set(seasonal_meta['boroughs'])
+)
+priority_facilities_list = [
+    (int(row['factor_id']), row['factor_name'], row['category'])
+    for _, row in seasonal_meta['facilities_df'].iterrows()
+]
+priority_weight_lookup = dict(
+    zip(
+        seasonal_meta['weights_df']['priority_rank'].astype(int),
+        seasonal_meta['weights_df']['weight_value'].astype(float),
+    )
+)
+
+
+def build_priority_dropdown_options(selected_ids):
+    """Build Top-5 dropdown options with live rank/weight badges in selection order."""
+    active = [int(x) for x in (selected_ids or [])][:5]
+    raw_w = [priority_weight_lookup.get(rank, 0.10) for rank in range(1, len(active) + 1)]
+    total_w = sum(raw_w) or 1.0
+    is_full = len(active) >= 5
+
+    options = []
+    for fid, name, category in priority_facilities_list:
+        if fid in active:
+            idx = active.index(fid)
+            pct = round(raw_w[idx] / total_w * 100)
+            options.append({
+                'label': f'#{idx + 1} ({pct}%) · {name}',
+                'value': fid,
+                'disabled': False,
+            })
+        else:
+            options.append({
+                'label': f'{name} ({category})',
+                'value': fid,
+                'disabled': is_full,
+            })
+    return options
+
 initial_matches = filter_data(df, *DEFAULTS)
 initial_shortlist = (
     initial_matches.sort_values(
@@ -499,16 +474,6 @@ initial_shortlist = (
         ascending=[False, False],
         kind='stable'
     ).head(3)['accommodation_id'].astype(int).tolist()
-)
-
-price_max = max(
-    100,
-    math.ceil(df.nightly_price.max() / 10) * 10
-)
-
-distance_max = max(
-    500,
-    math.ceil(df.distance_to_tube_m.max() / 100) * 100
 )
 
 app = Dash(__name__)
@@ -520,23 +485,25 @@ app.title = 'London Solo Female Travel Safety Dashboard'
 def control(label, component):
     return html.Div(
         [
-            html.Label(label, style={'fontWeight': '600'}),
+            html.Label(
+                label,
+                style={
+                    'display': 'block',
+                    'fontSize': '0.9rem',
+                    'fontWeight': '600',
+                    'color': '#3b3344',
+                    'marginBottom': '8px',
+                }
+            ),
             component
         ],
-        style={'minWidth': 0, 'padding': '8px'}
-    )
-
-
-def placeholder(title, component_id):
-    return html.Section(
-        [
-            html.H2(title),
-            html.Div(
-                id=component_id,
-                style={'minHeight': '440px'}
-            )
-        ],
-        style=PANEL
+        style={
+            'minWidth': 0,
+            'padding': '6px 8px',
+            'display': 'flex',
+            'flexDirection': 'column',
+            'justifyContent': 'space-between',
+        }
     )
 
 
@@ -589,8 +556,76 @@ app.layout = html.Main(
         # Shared filters
         html.Section(
             [
-                html.H2('Shared Filters'),
+                html.Div(
+                    [
+                        html.H2('Shared Filters', style={'margin': 0}),
+                        html.Button(
+                            'Reset filters',
+                            id='reset',
+                            n_clicks=0,
+                            style={
+                                'backgroundColor': '#f3eef8',
+                                'color': PURPLE,
+                                'border': f'1px solid {PURPLE}',
+                                'borderRadius': '8px',
+                                'padding': '6px 14px',
+                                'fontWeight': '600',
+                                'cursor': 'pointer',
+                            }
+                        )
+                    ],
+                    style={
+                        'display': 'flex',
+                        'justifyContent': 'space-between',
+                        'alignItems': 'center',
+                        'marginBottom': '14px',
+                    }
+                ),
 
+                # Row 1: District + Top 5 Priority Safety Facilities
+                html.Div(
+                    [
+                        control(
+                            'Neighborhood / District',
+                            dcc.Dropdown(
+                                options=[
+                                    {
+                                        'label': 'All districts',
+                                        'value': '__all__'
+                                    }
+                                ] + [
+                                    {'label': x, 'value': x}
+                                    for x in all_district_options
+                                ],
+                                value=DEFAULTS[1],
+                                clearable=False,
+                                id='district'
+                            )
+                        ),
+
+                        control(
+                            'Top 5 priority safety facilities '
+                            '(select in order: 1st = #1 · 30% → 5th = #5 · 10%)',
+                            dcc.Dropdown(
+                                options=build_priority_dropdown_options(DEFAULT_PRIORITY_FACTORS),
+                                value=DEFAULT_PRIORITY_FACTORS,
+                                multi=True,
+                                clearable=True,
+                                closeOnSelect=False,
+                                placeholder='Click facilities in priority order (#1 to #5)...',
+                                id='priority-factors',
+                            )
+                        ),
+                    ],
+                    style={
+                        'display': 'grid',
+                        'gridTemplateColumns': 'minmax(220px, 1fr) minmax(360px, 2.4fr)',
+                        'gap': '16px',
+                        'marginBottom': '12px',
+                    }
+                ),
+
+                # Row 2: 4 Numeric Sliders (Budget, Facility Safety, Neighborhood Safety, Tube Distance)
                 html.Div(
                     [
                         control(
@@ -601,39 +636,39 @@ app.layout = html.Main(
                                 5,
                                 value=DEFAULTS[0],
                                 id='budget',
-                                tooltip={'always_visible': True}
+                                marks={
+                                    0: '£0',
+                                    100: '£100',
+                                    200: '£200',
+                                    price_max: f'£{price_max}',
+                                },
+                                tooltip={'placement': 'bottom', 'always_visible': False}
                             )
                         ),
 
                         control(
-                            'District',
-                            dcc.Dropdown(
-                                options=[
-                                    {
-                                        'label': 'All districts',
-                                        'value': '__all__'
-                                    }
-                                ] + [
-                                    {'label': x, 'value': x}
-                                    for x in sorted(
-                                        df.district.dropna().unique()
-                                    )
-                                ],
-                                value=DEFAULTS[1],
-                                clearable=False,
-                                id='district'
-                            )
-                        ),
-
-                        control(
-                            'Minimum safety score (0–10)',
+                            'Minimum facility safety score (0–10)',
                             dcc.Slider(
                                 0,
                                 10,
                                 0.5,
                                 value=DEFAULTS[2],
                                 id='safety',
-                                tooltip={'always_visible': True}
+                                marks={0: '0', 2.5: '2.5', 5: '5', 7.5: '7.5', 10: '10'},
+                                tooltip={'placement': 'bottom', 'always_visible': False}
+                            )
+                        ),
+
+                        control(
+                            'Minimum neighborhood safety score (0–10)',
+                            dcc.Slider(
+                                0,
+                                10,
+                                0.5,
+                                value=DEFAULT_AREA_SAFETY,
+                                id='area-safety',
+                                marks={0: '0', 2.5: '2.5', 5: '5', 7.5: '7.5', 10: '10'},
+                                tooltip={'placement': 'bottom', 'always_visible': False}
                             )
                         ),
 
@@ -645,25 +680,27 @@ app.layout = html.Main(
                                 50,
                                 value=DEFAULTS[3],
                                 id='distance',
-                                tooltip={'always_visible': True}
+                                marks={
+                                    0: '0m',
+                                    500: '500m',
+                                    1000: '1km',
+                                    2000: '2km',
+                                    distance_max: 'All',
+                                },
+                                tooltip={'placement': 'bottom', 'always_visible': False}
                             )
                         )
                     ],
                     style={
                         'display': 'grid',
                         'gridTemplateColumns':
-                            'repeat(auto-fit, minmax(min(100%, 300px), 1fr))',
-                        'gap': '16px'
+                            'repeat(auto-fit, minmax(min(100%, 240px), 1fr))',
+                        'gap': '16px',
+                        'paddingBottom': '8px',
                     }
                 ),
-
-                html.Button(
-                    'Reset filters',
-                    id='reset',
-                    n_clicks=0
-                )
             ],
-            style=PANEL
+            style={**PANEL, 'overflow': 'visible'}
         ),
 
         # Matching accommodation table
@@ -774,12 +811,12 @@ app.layout = html.Main(
                     style=PANEL
                 ),
 
-                placeholder(
-                    'Tube Station Accessibility',
-                    'tube-placeholder'
-                ),
-
                 heatmap_section(PANEL),
+
+                html.Div(
+                    build_seasonal_section(db_path=SEASONAL_DB),
+                    style={'gridColumn': '1 / -1', 'minWidth': 0}
+                ),
 
                 html.Section(
                     [
@@ -900,7 +937,6 @@ app.layout = html.Main(
     Output('matching-listing', 'page_current'),
     Output('scatter', 'figure'),
     Output('scatter-match-count', 'children'),
-    Output('tube-placeholder', 'children'),
     Output('shared-matches', 'data'),
 
     Input('budget', 'value'),
@@ -952,9 +988,6 @@ def update_dashboard(budget, district, safety, distance):
         distance
     )
 
-    # Transportation chart uses the exact same filtered results.
-    tube_chart = make_tube_component(matched)
-
     shared_data = {
         'accommodation_ids': matched.accommodation_id.tolist(),
         'budget': budget,
@@ -970,7 +1003,6 @@ def update_dashboard(budget, district, safety, distance):
         0,
         scatter_fig,
         count,
-        tube_chart,
         shared_data
     )
 
@@ -981,13 +1013,25 @@ def update_dashboard(budget, district, safety, distance):
     Output('district', 'value'),
     Output('safety', 'value'),
     Output('distance', 'value'),
+    Output('area-safety', 'value'),
+    Output('priority-factors', 'value'),
 
     Input('reset', 'n_clicks'),
 
     prevent_initial_call=True
 )
 def reset_filters(n):
-    return DEFAULTS
+    return (*DEFAULTS, DEFAULT_AREA_SAFETY, DEFAULT_PRIORITY_FACTORS)
+
+
+# Update Top 5 dropdown option labels with live #1..#5 rank & weight and enforce max 5.
+@app.callback(
+    Output('priority-factors', 'options'),
+    Input('priority-factors', 'value'),
+    prevent_initial_call=True,
+)
+def update_priority_dropdown_options(selected_ids):
+    return build_priority_dropdown_options(selected_ids)
 
 
 
@@ -1063,6 +1107,19 @@ register_heatmap(
     app,
     Input('shared-matches', 'data'),
     lambda matches, _rows: set(matches['accommodation_ids']) if matches else set(),
+)
+
+register_seasonal_callbacks(
+    app,
+    db_path=SEASONAL_DB,
+    borough_input=("district", "value"),
+    area_safety_input=("area-safety", "value"),
+    facility_safety_input=("safety", "value"),
+    budget_input=("budget", "value"),
+    distance_input=("distance", "value"),
+    priority_factors_input=("priority-factors", "value"),
+    matched_badge_output=None,
+    distance_unit="meters",
 )
 
 if __name__ == '__main__':
