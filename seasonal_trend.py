@@ -630,26 +630,8 @@ def build_seasonal_trend_figure(
             font=dict(size=11.5, color="#3D7D6F"),
         )
 
-    # 2. Subtle Filtered Cohort Min–Max Shaded Band + Cohort Average Reference Line
+    # 2. Cohort Average Reference Line
     if len(filtered_meta) > 1:
-        fig.add_trace(go.Scatter(
-            x=cohort_monthly["month"],
-            y=cohort_monthly[y_max_col],
-            mode="lines",
-            line=dict(width=0, shape="spline", smoothing=0.45),
-            showlegend=False,
-            hoverinfo="skip",
-        ))
-        fig.add_trace(go.Scatter(
-            x=cohort_monthly["month"],
-            y=cohort_monthly[y_min_col],
-            mode="lines",
-            line=dict(width=0, shape="spline", smoothing=0.45),
-            fill="tonexty",
-            fillcolor="rgba(112, 68, 154, 0.055)",
-            showlegend=False,
-            hoverinfo="skip",
-        ))
         avg_hover = (
             "<b>£%{customdata[1]:.0f}/nt</b> · %{customdata[0]:.1f}% occ (%{customdata[2]} stays)<extra>Cohort Avg</extra>"
             if is_price else
@@ -748,7 +730,7 @@ def build_seasonal_trend_figure(
 
     fig.update_layout(
         title=dict(
-            text=f"{title_metric} — {area_label}<br><sup style='color:#64748B;font-weight:400'>{subtitle_text}  ·  Shaded band = cohort min–max</sup>",
+            text=f"{title_metric} — {area_label}<br><sup style='color:#64748B;font-weight:400'>{subtitle_text}</sup>",
             font=dict(size=15, color="#302b36"),
             x=0.0,
             y=0.97,
