@@ -35,8 +35,8 @@ PDDS-Travel-Safety-Dashboard-Draft/
   - **Reset filters** button to restore all overview defaults
 - **Visualizations**
   1. **Matching Accommodation Listing** — sortable, paginated table of filtered listings
-  2. **Price vs. Facility Safety Score** — scatter plot highlighting stays matching all active filters against budget & safety thresholds
-  3. **Geographical Safety Heatmap** — interactive London borough choropleth map with click-to-inspect borough details
+  2. **Geographical Safety Heatmap** — interactive London borough choropleth map with click-to-inspect borough details
+  3. **Price vs. Facility Safety Score** — scatter plot highlighting stays matching all active filters against budget & safety thresholds
   4. **Peak Seasonal Trend** — monthly occupancy (`%`) and seasonal price (`£`) line chart comparing contrasting demand profiles with metric-consistent KPI cards and dynamic Peak / Quietest month highlighting
   5. **Shortlisted Accommodation Safety Comparison** — side-by-side comparison of up to 3 stays
 
