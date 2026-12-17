@@ -849,14 +849,9 @@ app.layout = html.Main(
         # Dashboard visualizations
         html.Div(
             [
-            html.Div(
-                [
-                    scatter_layout()
-                ],
-                style=PANEL
-            ),
-
                 heatmap_section(PANEL),
+
+                html.Div(scatter_layout(), style=PANEL),
 
                 html.Div(
                     build_seasonal_section(db_path=SEASONAL_DB),
