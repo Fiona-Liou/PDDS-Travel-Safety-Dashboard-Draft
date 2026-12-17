@@ -772,71 +772,74 @@ def build_seasonal_trend_figure(
     else:
         target_listings = pick_default_representative_listings(filtered_meta, max_listings=3)
 
-    # 1. Dynamic Peak/Highest & Quietest/Lowest Month Shaded Columns (+ optional Planned Travel Month)
+    # 1. Dynamic Peak/Highest & Quietest/Lowest Month Shaded Columns (+ prominent Planned Travel Month)
     pm = int(planned_month) if (planned_month and 1 <= int(planned_month) <= 12) else 0
     peak_m_num = int(cohort_monthly.loc[cohort_monthly[y_avg_col].idxmax(), "month"])
     low_m_num = int(cohort_monthly.loc[cohort_monthly[y_avg_col].idxmin(), "month"])
     peak_tag = "Highest" if is_price else "Peak"
     low_tag = "Lowest" if is_price else "Quietest"
 
-    peak_x0, peak_x1 = max(0.6, peak_m_num - 0.42), min(12.45, peak_m_num + 0.42)
-    fig.add_vrect(
-        x0=peak_x0, x1=peak_x1,
-        fillcolor="#70449a", opacity=0.13, line_width=0,
-        layer="below",
-    )
-    peak_lbl = (
-        f"<b>{peak_tag} · Your trip ({MONTH_LABELS[peak_m_num - 1]})</b>"
-        if pm == peak_m_num else f"<b>{peak_tag} ({MONTH_LABELS[peak_m_num - 1]})</b>"
-    )
-    fig.add_annotation(
-        x=(peak_x0 + peak_x1) / 2.0, y=1.02, xref="x", yref="paper",
-        text=peak_lbl,
-        showarrow=False,
-        yanchor="bottom",
-        font=dict(size=11.5, color="#70449a"),
-    )
+    if peak_m_num != pm:
+        peak_x0, peak_x1 = max(0.6, peak_m_num - 0.42), min(12.45, peak_m_num + 0.42)
+        fig.add_vrect(
+            x0=peak_x0, x1=peak_x1,
+            fillcolor="#70449a", opacity=0.13, line_width=0,
+            layer="below",
+        )
+        fig.add_annotation(
+            x=(peak_x0 + peak_x1) / 2.0, y=1.02, xref="x", yref="paper",
+            text=f"<b>{peak_tag} ({MONTH_LABELS[peak_m_num - 1]})</b>",
+            showarrow=False,
+            yanchor="bottom",
+            font=dict(size=11.5, color="#70449a"),
+        )
 
-    if low_m_num != peak_m_num:
+    if low_m_num != peak_m_num and low_m_num != pm:
         low_x0, low_x1 = max(0.6, low_m_num - 0.42), min(12.45, low_m_num + 0.42)
         fig.add_vrect(
             x0=low_x0, x1=low_x1,
             fillcolor="#4F9A8A", opacity=0.14, line_width=0,
             layer="below",
         )
-        low_lbl = (
-            f"<b>{low_tag} · Your trip ({MONTH_LABELS[low_m_num - 1]})</b>"
-            if pm == low_m_num else f"<b>{low_tag} ({MONTH_LABELS[low_m_num - 1]})</b>"
-        )
         fig.add_annotation(
             x=(low_x0 + low_x1) / 2.0, y=1.02, xref="x", yref="paper",
-            text=low_lbl,
+            text=f"<b>{low_tag} ({MONTH_LABELS[low_m_num - 1]})</b>",
             showarrow=False,
             yanchor="bottom",
             font=dict(size=11.5, color="#3D7D6F"),
         )
 
     if pm:
-        if pm not in (peak_m_num, low_m_num):
-            pm_x0, pm_x1 = max(0.6, pm - 0.42), min(12.45, pm + 0.42)
-            fig.add_vrect(
-                x0=pm_x0, x1=pm_x1,
-                fillcolor="#C89B54", opacity=0.16, line_width=0,
-                layer="below",
-            )
-            fig.add_annotation(
-                x=(pm_x0 + pm_x1) / 2.0, y=1.02, xref="x", yref="paper",
-                text=f"<b>Your trip ({MONTH_LABELS[pm - 1]})</b>",
-                showarrow=False,
-                yanchor="bottom",
-                font=dict(size=11.5, color="#9A702E"),
-            )
+        pm_x0, pm_x1 = max(0.6, pm - 0.42), min(12.45, pm + 0.42)
+        fig.add_vrect(
+            x0=pm_x0, x1=pm_x1,
+            fillcolor="#C89B54", opacity=0.22,
+            line_width=1.5, line_color="#B8862D",
+            layer="below",
+        )
         fig.add_vline(
             x=pm,
             line_dash="dash",
             line_color="#9A702E",
-            line_width=1.4,
-            opacity=0.75,
+            line_width=1.8,
+            opacity=0.85,
+        )
+        if pm == peak_m_num:
+            trip_lbl = f"<b>★ Your trip · {peak_tag} ({MONTH_LABELS[pm - 1]})</b>"
+        elif pm == low_m_num:
+            trip_lbl = f"<b>★ Your trip · {low_tag} ({MONTH_LABELS[pm - 1]})</b>"
+        else:
+            trip_lbl = f"<b>★ Your trip ({MONTH_LABELS[pm - 1]})</b>"
+        fig.add_annotation(
+            x=(pm_x0 + pm_x1) / 2.0, y=1.02, xref="x", yref="paper",
+            text=trip_lbl,
+            showarrow=False,
+            yanchor="bottom",
+            bgcolor="#FEF3C7",
+            bordercolor="#C89B54",
+            borderwidth=1,
+            borderpad=3,
+            font=dict(size=11.5, color="#8A5E14"),
         )
 
     # 2. Cohort Average Reference Line
