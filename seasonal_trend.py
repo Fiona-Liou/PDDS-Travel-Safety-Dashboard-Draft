@@ -737,11 +737,45 @@ def build_seasonal_trend_figure(
             hovertemplate=stay_hover,
         ))
 
-    # 5. Clean Magazine-Style Layout
+    # 5. Decision Threshold Reference Line (85% high-demand OR user's nightly budget!)
     if is_price:
         title_metric = "Seasonal Nightly Price Trend (£)"
+        plotted_max = max(
+            [float(cohort_monthly[y_avg_col].max())]
+            + [
+                float(seasonal_df.loc[seasonal_df["listing_name"] == n, y_acc_col].max())
+                for n in target_listings
+                if not seasonal_df.loc[seasonal_df["listing_name"] == n].empty
+            ]
+        )
+        plotted_min = min(
+            [float(cohort_monthly[y_avg_col].min())]
+            + [
+                float(seasonal_df.loc[seasonal_df["listing_name"] == n, y_acc_col].min())
+                for n in target_listings
+                if not seasonal_df.loc[seasonal_df["listing_name"] == n].empty
+            ]
+        )
+        budget_cap = float(budget_range[1]) if (budget_range is not None and budget_range[1] is not None) else None
+        if budget_cap is not None and budget_cap > 0:
+            fig.add_hline(
+                y=budget_cap,
+                line_dash="dot",
+                line_color="#70449a",
+                line_width=1.8,
+                opacity=0.85,
+                annotation_text=f"Your budget (£{budget_cap:.0f}/nt)",
+                annotation_position="top right",
+                annotation_font=dict(size=10.5, color="#70449a"),
+                annotation_bgcolor="rgba(255,255,255,0.88)",
+            )
+            y_top = max(plotted_max, budget_cap) * 1.12
+        else:
+            y_top = plotted_max * 1.10
+        y_bot = max(0.0, plotted_min * 0.85)
         yaxis_cfg = dict(
             title="Estimated Price (£ / night)",
+            range=[y_bot, y_top],
             tickprefix="£",
             gridcolor="#F1F5F9",
             griddash="dot",
@@ -750,6 +784,17 @@ def build_seasonal_trend_figure(
         )
     else:
         title_metric = "Monthly Occupancy Rate (%)"
+        fig.add_hline(
+            y=85,
+            line_dash="dot",
+            line_color="#9E4E67",
+            line_width=1.6,
+            opacity=0.85,
+            annotation_text="85% · High demand (Book early)",
+            annotation_position="top right",
+            annotation_font=dict(size=10.5, color="#9E4E67"),
+            annotation_bgcolor="rgba(255,255,255,0.88)",
+        )
         yaxis_cfg = dict(
             title="Occupancy Rate (%)",
             range=[15, 106],
@@ -971,7 +1016,7 @@ def build_seasonal_section(db_path: str | Path = DEFAULT_DB_PATH):
                         style={"margin": "0 0 4px 0", "color": "#302b36"},
                     ),
                     html.P(
-                        "2025 seasonality benchmark · Synced with your Shared Filters. Compare up to 5 stays (3 contrasting profiles shown by default).",
+                        "2025 seasonality benchmark · Synced with your Shared Filters. Watch where stays cross 85% high demand or exceed your nightly budget.",
                         style={"margin": "0", "color": "#625b69", "fontSize": "0.9rem"},
                     ),
                 ],
