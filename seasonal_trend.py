@@ -512,6 +512,164 @@ def compute_seasonal_insights(
     }
 
 
+def _format_month_ranges(months: list[int]) -> str:
+    """Format sorted 1..12 month ints compactly, e.g. [1,2,3,11] -> 'Jan–Mar & Nov'."""
+    if not months:
+        return ""
+    months = sorted(set(months))
+    if len(months) == 12:
+        return "all year"
+    ranges: list[tuple[int, int]] = []
+    start = prev = months[0]
+    for m in months[1:]:
+        if m == prev + 1:
+            prev = m
+        else:
+            ranges.append((start, prev))
+            start = prev = m
+    ranges.append((start, prev))
+    parts = [
+        MONTH_LABELS[a - 1] if a == b else f"{MONTH_LABELS[a - 1]}–{MONTH_LABELS[b - 1]}"
+        for a, b in ranges
+    ]
+    if len(parts) == 1:
+        return parts[0]
+    return ", ".join(parts[:-1]) + " & " + parts[-1]
+
+
+def compute_booking_verdict(
+    filtered_meta_df: pd.DataFrame,
+    seasonal_df: pd.DataFrame,
+    cohort_monthly: pd.DataFrame,
+    selected_listings: Optional[Sequence[str]] = None,
+    metric: str = "occupancy",
+    planned_month: Optional[int] = None,
+    budget_range: Optional[tuple[float, float]] = None,
+) -> str:
+    """Generate a concise, metric-consistent one-line booking recommendation."""
+    if filtered_meta_df.empty or seasonal_df.empty or cohort_monthly.empty:
+        return "No matching stays under current filters — relax a filter to get a booking recommendation."
+
+    valid_names = set(filtered_meta_df["listing_name"].tolist())
+    if selected_listings:
+        target = [n for n in selected_listings if n in valid_names][:5]
+        if not target:
+            target = pick_default_representative_listings(filtered_meta_df, max_listings=3)
+    else:
+        target = pick_default_representative_listings(filtered_meta_df, max_listings=3)
+
+    comp = seasonal_df[seasonal_df["listing_name"].isin(target)].copy()
+    if comp.empty:
+        return "Select at least one accommodation above to compare seasonal booking recommendations."
+
+    is_price = (metric == "price")
+    pm = int(planned_month) if (planned_month and 1 <= int(planned_month) <= 12) else 0
+    budget_cap = float(budget_range[1]) if (budget_range is not None and budget_range[1] is not None and budget_range[1] > 0) else None
+
+    if not is_price:
+        low_row = cohort_monthly.loc[cohort_monthly["avg_occupancy_rate_pct"].idxmin()]
+        peak_row = cohort_monthly.loc[cohort_monthly["avg_occupancy_rate_pct"].idxmax()]
+        low_m = MONTH_LABELS[int(low_row["month"]) - 1]
+        peak_m_num = int(peak_row["month"])
+        peak_m = MONTH_LABELS[peak_m_num - 1]
+
+        if pm:
+            m_lbl = MONTH_LABELS[pm - 1]
+            sub = comp[comp["month"] == pm].sort_values("occupancy_rate_pct", ascending=True)
+            if sub.empty:
+                return f"No seasonal records available for {m_lbl}."
+            easiest = sub.iloc[0]
+            busy = sub[sub["occupancy_rate_pct"] >= 85.0]
+            if len(busy) == 0:
+                return (
+                    f"{m_lbl} trip — Comfortable availability (<85%) across all {len(sub)} compared stays; "
+                    f"{easiest['listing_name']} is calmest ({easiest['occupancy_rate_pct']:.1f}% occ)."
+                )
+            if len(busy) == len(sub):
+                return (
+                    f"{m_lbl} trip — All {len(sub)} compared stays exceed 85% demand (book early); "
+                    f"{easiest['listing_name']} is least crowded ({easiest['occupancy_rate_pct']:.1f}% occ), "
+                    f"or shift toward {low_m} ({low_row['avg_occupancy_rate_pct']:.1f}% avg)."
+                )
+            busiest = busy.sort_values("occupancy_rate_pct", ascending=False).iloc[0]
+            return (
+                f"{m_lbl} trip — Easiest to book: {easiest['listing_name']} ({easiest['occupancy_rate_pct']:.1f}% occ). "
+                f"{busiest['listing_name']} hits {busiest['occupancy_rate_pct']:.1f}% (≥85% — book early)."
+            )
+
+        peak_sub = comp[comp["month"] == peak_m_num].sort_values("occupancy_rate_pct", ascending=True)
+        calmest_peak = peak_sub.iloc[0]
+        return (
+            f"Flexible dates — {low_m} is quietest overall ({low_row['avg_occupancy_rate_pct']:.1f}% avg). "
+            f"During {peak_m} peak, {calmest_peak['listing_name']} is calmest ({calmest_peak['occupancy_rate_pct']:.1f}% occ); "
+            "pick a Planned Travel Month above for a trip-specific verdict."
+        )
+
+    # Price mode (pure £ metrics)
+    low_row = cohort_monthly.loc[cohort_monthly["avg_seasonal_price_gbp"].idxmin()]
+    peak_row = cohort_monthly.loc[cohort_monthly["avg_seasonal_price_gbp"].idxmax()]
+    low_m = MONTH_LABELS[int(low_row["month"]) - 1]
+    peak_m_num = int(peak_row["month"])
+    peak_m = MONTH_LABELS[peak_m_num - 1]
+
+    # Months where ALL compared stays stay within budget_cap
+    safe_months: list[int] = []
+    if budget_cap is not None:
+        max_by_m = comp.groupby("month")["avg_seasonal_price_gbp"].max()
+        safe_months = [int(m) for m, val in max_by_m.items() if float(val) <= budget_cap]
+
+    if pm:
+        m_lbl = MONTH_LABELS[pm - 1]
+        sub = comp[comp["month"] == pm].sort_values("avg_seasonal_price_gbp", ascending=True)
+        if sub.empty:
+            return f"No seasonal price records available for {m_lbl}."
+        cheapest = sub.iloc[0]
+        if budget_cap is None:
+            priciest = sub.iloc[-1]
+            return (
+                f"{m_lbl} trip — Most affordable: {cheapest['listing_name']} (£{cheapest['avg_seasonal_price_gbp']:.0f}/nt) "
+                f"vs. highest £{priciest['avg_seasonal_price_gbp']:.0f}/nt."
+            )
+        within = sub[sub["avg_seasonal_price_gbp"] <= budget_cap]
+        if len(within) == len(sub):
+            return (
+                f"{m_lbl} trip — All {len(sub)} compared stays fit your £{budget_cap:.0f}/nt budget; "
+                f"{cheapest['listing_name']} is most affordable (£{cheapest['avg_seasonal_price_gbp']:.0f}/nt)."
+            )
+        if len(within) > 0:
+            over_count = len(sub) - len(within)
+            return (
+                f"{m_lbl} trip — Most affordable: {cheapest['listing_name']} (£{cheapest['avg_seasonal_price_gbp']:.0f}/nt). "
+                f"{len(within)} of {len(sub)} compared stays fit your £{budget_cap:.0f}/nt budget ({over_count} surge above)."
+            )
+        over_by = float(cheapest["avg_seasonal_price_gbp"]) - budget_cap
+        alt_txt = (
+            f" Shift to {_format_month_ranges(safe_months)} to keep all {len(sub)} within £{budget_cap:.0f}/nt."
+            if safe_months else f" {low_m} offers the lowest rates (£{low_row['avg_seasonal_price_gbp']:.0f}/nt avg)."
+        )
+        return (
+            f"{m_lbl} trip — Lowest is {cheapest['listing_name']} (£{cheapest['avg_seasonal_price_gbp']:.0f}/nt, "
+            f"+£{over_by:.0f} over your £{budget_cap:.0f}/nt budget).{alt_txt}"
+        )
+
+    peak_sub = comp[comp["month"] == peak_m_num].sort_values("avg_seasonal_price_gbp", ascending=True)
+    cheapest_peak = peak_sub.iloc[0]
+    if budget_cap is not None and len(safe_months) == 12:
+        return (
+            f"Flexible dates — All {len(target)} compared stays remain within your £{budget_cap:.0f}/nt budget year-round; "
+            f"lowest rates are in {low_m} (£{low_row['avg_seasonal_price_gbp']:.0f}/nt avg)."
+        )
+    if budget_cap is not None and safe_months:
+        return (
+            f"Flexible dates — All {len(target)} compared stays fit your £{budget_cap:.0f}/nt budget in {_format_month_ranges(safe_months)}. "
+            f"During {peak_m} peak, {cheapest_peak['listing_name']} is lowest (£{cheapest_peak['avg_seasonal_price_gbp']:.0f}/nt)."
+        )
+    return (
+        f"Flexible dates — {low_m} offers the lowest seasonal prices (£{low_row['avg_seasonal_price_gbp']:.0f}/nt avg). "
+        f"In {peak_m} peak, {cheapest_peak['listing_name']} is most affordable (£{cheapest_peak['avg_seasonal_price_gbp']:.0f}/nt)."
+    )
+
+
 # ============================================================
 # 3. Plotly Line Chart Builder (Global-Filter Aware)
 # ============================================================
@@ -528,6 +686,7 @@ def build_seasonal_trend_figure(
     unknown_score: Optional[float] = None,
     selected_listings: Optional[Sequence[str]] = None,
     metric: str = "occupancy",
+    planned_month: Optional[int] = None,
     show_market_baseline: bool = False,
 ) -> go.Figure:
     """
@@ -613,7 +772,8 @@ def build_seasonal_trend_figure(
     else:
         target_listings = pick_default_representative_listings(filtered_meta, max_listings=3)
 
-    # 1. Dynamic Peak/Highest & Quietest/Lowest Month Shaded Columns (metric-consistent!)
+    # 1. Dynamic Peak/Highest & Quietest/Lowest Month Shaded Columns (+ optional Planned Travel Month)
+    pm = int(planned_month) if (planned_month and 1 <= int(planned_month) <= 12) else 0
     peak_m_num = int(cohort_monthly.loc[cohort_monthly[y_avg_col].idxmax(), "month"])
     low_m_num = int(cohort_monthly.loc[cohort_monthly[y_avg_col].idxmin(), "month"])
     peak_tag = "Highest" if is_price else "Peak"
@@ -625,9 +785,13 @@ def build_seasonal_trend_figure(
         fillcolor="#70449a", opacity=0.13, line_width=0,
         layer="below",
     )
+    peak_lbl = (
+        f"<b>{peak_tag} · Your trip ({MONTH_LABELS[peak_m_num - 1]})</b>"
+        if pm == peak_m_num else f"<b>{peak_tag} ({MONTH_LABELS[peak_m_num - 1]})</b>"
+    )
     fig.add_annotation(
         x=(peak_x0 + peak_x1) / 2.0, y=1.02, xref="x", yref="paper",
-        text=f"<b>{peak_tag} ({MONTH_LABELS[peak_m_num - 1]})</b>",
+        text=peak_lbl,
         showarrow=False,
         yanchor="bottom",
         font=dict(size=11.5, color="#70449a"),
@@ -640,12 +804,39 @@ def build_seasonal_trend_figure(
             fillcolor="#4F9A8A", opacity=0.14, line_width=0,
             layer="below",
         )
+        low_lbl = (
+            f"<b>{low_tag} · Your trip ({MONTH_LABELS[low_m_num - 1]})</b>"
+            if pm == low_m_num else f"<b>{low_tag} ({MONTH_LABELS[low_m_num - 1]})</b>"
+        )
         fig.add_annotation(
             x=(low_x0 + low_x1) / 2.0, y=1.02, xref="x", yref="paper",
-            text=f"<b>{low_tag} ({MONTH_LABELS[low_m_num - 1]})</b>",
+            text=low_lbl,
             showarrow=False,
             yanchor="bottom",
             font=dict(size=11.5, color="#3D7D6F"),
+        )
+
+    if pm:
+        if pm not in (peak_m_num, low_m_num):
+            pm_x0, pm_x1 = max(0.6, pm - 0.42), min(12.45, pm + 0.42)
+            fig.add_vrect(
+                x0=pm_x0, x1=pm_x1,
+                fillcolor="#C89B54", opacity=0.16, line_width=0,
+                layer="below",
+            )
+            fig.add_annotation(
+                x=(pm_x0 + pm_x1) / 2.0, y=1.02, xref="x", yref="paper",
+                text=f"<b>Your trip ({MONTH_LABELS[pm - 1]})</b>",
+                showarrow=False,
+                yanchor="bottom",
+                font=dict(size=11.5, color="#9A702E"),
+            )
+        fig.add_vline(
+            x=pm,
+            line_dash="dash",
+            line_color="#9A702E",
+            line_width=1.4,
+            opacity=0.75,
         )
 
     # 2. Cohort Average Reference Line
@@ -699,13 +890,14 @@ def build_seasonal_trend_figure(
             f"<extra>{name}</extra>"
         )
 
+        marker_sizes = [10 if (pm and int(m) == pm) else 6 for m in sub["month"]]
         fig.add_trace(go.Scatter(
             x=sub["month"],
             y=sub[y_acc_col],
             mode="lines+markers",
             name=f"{name} · {prof}",
             line=dict(color=color, width=2.8, shape="spline", smoothing=0.45),
-            marker=dict(size=6, color=color, line=dict(width=1.5, color="#FFFFFF")),
+            marker=dict(size=marker_sizes, color=color, line=dict(width=1.5, color="#FFFFFF")),
             customdata=sub[[
                 "occupancy_rate_pct",
                 "avg_seasonal_price_gbp",
@@ -960,6 +1152,13 @@ def build_seasonal_section(db_path: str | Path = DEFAULT_DB_PATH):
     filtered_meta, seasonal_df, cohort_monthly, _ = load_filtered_seasonal_data(db_path=db_path)
     default_picks = pick_default_representative_listings(filtered_meta, max_listings=3)
     insights = compute_seasonal_insights(filtered_meta, seasonal_df, cohort_monthly)
+    initial_verdict = compute_booking_verdict(
+        filtered_meta, seasonal_df, cohort_monthly,
+        selected_listings=default_picks, metric="occupancy", planned_month=0,
+    )
+    month_options = [{"label": "All year (flexible)", "value": 0}] + [
+        {"label": m, "value": i} for i, m in enumerate(MONTH_LABELS, start=1)
+    ]
 
     listing_options = [
         {
@@ -1010,7 +1209,7 @@ def build_seasonal_section(db_path: str | Path = DEFAULT_DB_PATH):
                 style={"display": "flex", "flexWrap": "wrap", "gap": "14px", "alignItems": "flex-end", "marginBottom": "14px"},
                 children=[
                     html.Div(
-                        style={"minWidth": "320px", "flex": "2.4"},
+                        style={"minWidth": "280px", "flex": "2.2"},
                         children=[
                             html.Label("Compare Matching Accommodations (default: Top 3 safest · up to 5)", style={"fontSize": "12px", "fontWeight": "600", "color": "#475569", "display": "block", "marginBottom": "6px"}),
                             dcc.Dropdown(
@@ -1023,7 +1222,20 @@ def build_seasonal_section(db_path: str | Path = DEFAULT_DB_PATH):
                         ],
                     ),
                     html.Div(
-                        style={"minWidth": "220px"},
+                        style={"minWidth": "175px", "flex": "0.8"},
+                        children=[
+                            html.Label("Planned Travel Month", style={"fontSize": "12px", "fontWeight": "600", "color": "#475569", "display": "block", "marginBottom": "6px"}),
+                            dcc.Dropdown(
+                                id="seasonal-travel-month",
+                                options=month_options,
+                                value=0,
+                                clearable=False,
+                                searchable=False,
+                            ),
+                        ],
+                    ),
+                    html.Div(
+                        style={"minWidth": "210px"},
                         children=[
                             html.Label("Display Metric", style={"fontSize": "12px", "fontWeight": "600", "color": "#475569", "display": "block", "marginBottom": "6px"}),
                             dcc.RadioItems(
@@ -1043,7 +1255,7 @@ def build_seasonal_section(db_path: str | Path = DEFAULT_DB_PATH):
             ),
             html.Div(
                 id="seasonal-kpi-row",
-                style={"display": "flex", "flexWrap": "wrap", "gap": "12px", "marginBottom": "12px"},
+                style={"display": "flex", "flexWrap": "wrap", "gap": "12px", "marginBottom": "10px"},
                 children=[
                     html.Div(style={**kpi_style, "borderLeft": "3px solid #70449a"}, children=[
                         html.Div(insights["peak_label"], id="kpi-peak-label", style={"fontSize": "11px", "color": "#625b69", "fontWeight": "600"}),
@@ -1058,6 +1270,22 @@ def build_seasonal_section(db_path: str | Path = DEFAULT_DB_PATH):
                         html.Div(insights["swing_text"], id="kpi-price-swing", style={"fontSize": "13px", "fontWeight": "700", "color": "#302b36", "marginTop": "2px"}),
                     ]),
                 ],
+            ),
+            html.Div(
+                [
+                    html.Strong("Booking Verdict: ", style={"color": "#70449a"}),
+                    html.Span(initial_verdict, id="seasonal-booking-verdict"),
+                ],
+                style={
+                    "backgroundColor": "#f6f2fb",
+                    "border": "1px solid #dfd5ec",
+                    "borderRadius": "8px",
+                    "padding": "9px 14px",
+                    "fontSize": "0.87rem",
+                    "color": "#302b36",
+                    "lineHeight": "1.45",
+                    "marginBottom": "12px",
+                },
             ),
             dcc.Graph(
                 id="peak-seasonal-trend-chart",
@@ -1165,7 +1393,7 @@ def register_seasonal_callbacks(
             return options, default_picks, badge_txt
         return options, default_picks
 
-    # Callback 2: Update Chart 4 figure + 3 metric-consistent KPI cards
+    # Callback 2: Update Chart 4 figure + 3 metric-consistent KPI cards + Booking Verdict
     @app.callback(
         Output("peak-seasonal-trend-chart", "figure"),
         Output("kpi-peak-label", "children"),
@@ -1174,15 +1402,18 @@ def register_seasonal_callbacks(
         Output("kpi-offpeak-month", "children"),
         Output("kpi-swing-label", "children"),
         Output("kpi-price-swing", "children"),
+        Output("seasonal-booking-verdict", "children"),
         *global_inputs,
         Input("seasonal-listing-dropdown", "value"),
         Input("seasonal-metric-radio", "value"),
+        Input("seasonal-travel-month", "value"),
     )
     def _update_seasonal_visuals(*args):
         n_global = len(global_inputs)
         filter_vals = args[:n_global]
         selected_listings = args[n_global]
         metric = args[n_global + 1] or "occupancy"
+        planned_month = args[n_global + 2] or 0
 
         kwargs = _unpack_filters(filter_vals)
         filtered_meta, seasonal_df, cohort_monthly, _ = load_filtered_seasonal_data(
@@ -1192,10 +1423,20 @@ def register_seasonal_callbacks(
             db_path=db_path,
             selected_listings=selected_listings,
             metric=metric,
+            planned_month=planned_month,
             **kwargs,
         )
         ins = compute_seasonal_insights(
             filtered_meta, seasonal_df, cohort_monthly, metric=metric
+        )
+        verdict = compute_booking_verdict(
+            filtered_meta,
+            seasonal_df,
+            cohort_monthly,
+            selected_listings=selected_listings,
+            metric=metric,
+            planned_month=planned_month,
+            budget_range=kwargs.get("budget_range"),
         )
         return (
             fig,
@@ -1205,6 +1446,7 @@ def register_seasonal_callbacks(
             ins["offpeak_month_text"],
             ins["swing_label"],
             ins["swing_text"],
+            verdict,
         )
 
 
