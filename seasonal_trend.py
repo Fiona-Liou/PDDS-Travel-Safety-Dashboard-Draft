@@ -440,27 +440,12 @@ def pick_default_representative_listings(
     max_listings: int = 3,
 ) -> list[str]:
     """
-    From the filtered accommodations, pick up to 3 contrasting demand_profile
-    representatives (favoring the highest facility safety score within each profile).
+    Pick the Top 3 highest-safety matching stays (same priority ranking as the
+    Matching Accommodation Listing table: facility safety desc, neighborhood safety desc, price asc).
     """
     if filtered_meta_df.empty:
         return []
-
-    picks: list[str] = []
-    for profile in DEMAND_PROFILE_ORDER:
-        sub = filtered_meta_df[filtered_meta_df["demand_profile"] == profile].sort_values(
-            ["facility_safety_score", "nightly_price"], ascending=[False, True]
-        )
-        if not sub.empty:
-            picks.append(sub.iloc[0]["listing_name"])
-        if len(picks) >= max_listings:
-            break
-
-    if len(picks) < max_listings:
-        remaining = [n for n in filtered_meta_df["listing_name"].tolist() if n not in picks]
-        picks.extend(remaining[: max_listings - len(picks)])
-
-    return picks
+    return filtered_meta_df["listing_name"].head(max_listings).tolist()
 
 
 def compute_seasonal_insights(
@@ -764,7 +749,7 @@ def build_seasonal_trend_figure(
                 line_color="#70449a",
                 line_width=1.8,
                 opacity=0.85,
-                annotation_text=f"Your budget (£{budget_cap:.0f}/nt)",
+                annotation_text=f"Your budget (£{budget_cap:.0f}/nt) · Above = peak surge",
                 annotation_position="top right",
                 annotation_font=dict(size=10.5, color="#70449a"),
                 annotation_bgcolor="rgba(255,255,255,0.88)",
@@ -774,7 +759,7 @@ def build_seasonal_trend_figure(
             y_top = plotted_max * 1.10
         y_bot = max(0.0, plotted_min * 0.85)
         yaxis_cfg = dict(
-            title="Estimated Price (£ / night)",
+            title="Estimated Seasonal Price (£ / night)",
             range=[y_bot, y_top],
             tickprefix="£",
             gridcolor="#F1F5F9",
@@ -1027,13 +1012,13 @@ def build_seasonal_section(db_path: str | Path = DEFAULT_DB_PATH):
                     html.Div(
                         style={"minWidth": "320px", "flex": "2.4"},
                         children=[
-                            html.Label("Compare Matching Accommodations (up to 5)", style={"fontSize": "12px", "fontWeight": "600", "color": "#475569", "display": "block", "marginBottom": "6px"}),
+                            html.Label("Compare Matching Accommodations (default: Top 3 safest · up to 5)", style={"fontSize": "12px", "fontWeight": "600", "color": "#475569", "display": "block", "marginBottom": "6px"}),
                             dcc.Dropdown(
                                 id="seasonal-listing-dropdown",
                                 options=listing_options,
                                 value=default_picks,
                                 multi=True,
-                                placeholder="Auto-selected contrasting stays from your filtered results...",
+                                placeholder="Default shows your Top 3 safest stays — pick up to 5...",
                             ),
                         ],
                     ),
