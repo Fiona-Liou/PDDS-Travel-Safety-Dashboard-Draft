@@ -41,28 +41,33 @@ def create_scatterplot(df, max_budget, neighborhoods, min_facility_safety, min_n
     return fig, count
 
 def scatter_layout():
-    from dash import html,dcc
-    return html.Div([html.H2('Price vs. Facility Safety Score'),html.P(
-    id='scatter-count',
-    style={
-        'color': '#70449a',
-        'fontSize': '14px',
-        'fontWeight': '600',
-        'marginTop': '4px',
-        'marginBottom': '12px'
+    from dash import html, dcc
+    dot = lambda color: {
+        'display': 'inline-block', 'width': '10px', 'height': '10px',
+        'borderRadius': '50%', 'backgroundColor': color, 'marginRight': '6px',
+        'verticalAlign': 'middle'
     }
-),
-        html.Div([html.Div([html.Strong('Purple points: ',style={'color':PURPLE}),'Accommodations that meet all selected filters.']),
-        html.Div([html.Strong('Grey points: ',style={'color':'#66666e'}),'Accommodations outside the selected filters, retained for comparison.']),
-        html.Div([html.Strong('Shaded area: '),'The intersection of the maximum budget and minimum facility safety score.'])],style={'lineHeight':'1.6'}),
-        dcc.Graph(id='price-safety-scatter',config={'displaylogo':False}),
-        html.P(
-            'Facility safety scores are calculated based on '
-            'your five ranked safety priorities.',
-            style={
-                'fontSize': '12px',
-                'color': '#6b7280',
-                'marginTop': '8px',
-                'marginBottom': '0px'
-            }
-        )])
+    swatch = {
+        'display': 'inline-block', 'width': '12px', 'height': '10px',
+        'backgroundColor': 'rgba(101, 67, 142, 0.14)',
+        'border': f'1px dashed {PURPLE}', 'marginRight': '6px',
+        'verticalAlign': 'middle'
+    }
+    return html.Div([
+        html.H2('Price vs. Facility Safety Score', style={'margin': '0 0 4px 0'}),
+        html.P([
+            html.Strong('Am I getting good safety for my budget? '),
+            'Find high-safety stays inside your shaded target zone.',
+        ], style={'margin': '0 0 8px 0', 'color': '#625b69', 'fontSize': '0.9rem'}),
+        html.Div([
+            html.Span(id='scatter-count', style={'color': '#70449a', 'fontWeight': '600'}),
+            html.Span([html.Span(style=dot(PURPLE)), 'Meets all filters']),
+            html.Span([html.Span(style=dot(GREY)), 'Outside filters']),
+            html.Span([html.Span(style=swatch), 'Target zone']),
+        ], style={
+            'display': 'flex', 'flexWrap': 'wrap', 'alignItems': 'center',
+            'gap': '12px', 'fontSize': '0.84rem', 'color': '#4b5563',
+            'marginBottom': '8px'
+        }),
+        dcc.Graph(id='price-safety-scatter', config={'displaylogo': False}),
+    ])

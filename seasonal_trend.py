@@ -1213,11 +1213,14 @@ def build_seasonal_section(db_path: str | Path = DEFAULT_DB_PATH):
                 style={"marginBottom": "14px"},
                 children=[
                     html.H2(
-                        "Peak Seasonal Trend — When to Book Your Filtered Stays",
+                        "Peak Seasonal Trend",
                         style={"margin": "0 0 4px 0", "color": "#302b36"},
                     ),
                     html.P(
-                        "2025 seasonality benchmark · Synced with your Shared Filters. Watch where stays cross 85% high demand or exceed your nightly budget.",
+                        [
+                            html.Strong("When should I book? "),
+                            "Track 2025 monthly demand and price surges against your budget and travel month.",
+                        ],
                         style={"margin": "0", "color": "#625b69", "fontSize": "0.9rem"},
                     ),
                 ],

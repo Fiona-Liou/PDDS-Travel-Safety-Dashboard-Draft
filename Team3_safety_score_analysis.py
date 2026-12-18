@@ -78,20 +78,40 @@ def load_boundaries():
 
 def heatmap_section(style=None):
     return html.Section([
-        html.H2("Heatmap"),
-        html.P(
-            "Purple shades show neighborhood safety scores out of 10. Grey boroughs have no score. "
-            "Select one borough on the map or in the Neighborhood / District filter to update "
-            "the dashboard and see its three safety indicators below. "
-            "Clear the district selection to return to all districts."
-        ),
-        dcc.Graph(id="safety-map", config={"displaylogo": False}),
-        html.Button("Clear district selection", id="clear-map-district"),
+        html.H2("Geographical Safety Heatmap", style={"margin": "0 0 4px 0"}),
         html.P([
-            "Borough boundaries from the ",
-            html.A("Greater London Authority", href=BOUNDARIES_SOURCE),
-            " (Open Government Licence). Contains OS data © Crown copyright and database right.",
-        ], style={"fontSize": "0.8rem"}),
+            html.Strong("Where should I stay? "),
+            "Click a purple borough to filter the dashboard and view its 3 safety indicators (grey = no data).",
+        ], style={"margin": "0 0 10px 0", "color": "#625b69", "fontSize": "0.9rem"}),
+        dcc.Graph(id="safety-map", config={"displaylogo": False}),
+        html.Div([
+            html.Button(
+                "Clear district selection",
+                id="clear-map-district",
+                style={
+                    "backgroundColor": "#f3eef8",
+                    "color": "#70449a",
+                    "border": "1px solid #70449a",
+                    "borderRadius": "8px",
+                    "padding": "5px 12px",
+                    "fontSize": "0.84rem",
+                    "fontWeight": "600",
+                    "cursor": "pointer",
+                },
+            ),
+            html.Span([
+                "Boundaries: ",
+                html.A("GLA", href=BOUNDARIES_SOURCE),
+                " (OGL · OS © Crown copyright).",
+            ], style={"fontSize": "0.78rem", "color": "#6b7280"}),
+        ], style={
+            "display": "flex",
+            "flexWrap": "wrap",
+            "justifyContent": "space-between",
+            "alignItems": "center",
+            "gap": "8px",
+            "marginTop": "8px",
+        }),
         html.Div(id="borough-details"),
     ], style=style)
 

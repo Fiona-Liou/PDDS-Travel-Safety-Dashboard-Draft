@@ -20,7 +20,8 @@ from price_safetyscore_scatterplot import (
 )
 
 from safety_score_calculation_description import (
-    create_safetyscore_formula_description
+    create_safetyscore_formula_description,
+    create_dashboard_footer
 )
 
 from Team3_safety_score_analysis import heatmap_section, load_boundaries, register_heatmap
@@ -568,29 +569,30 @@ def control(label, component):
 
 app.layout = html.Main(
     [
-        html.H1(
-            app.title,
-            style={
-                'textAlign': 'center',
-                'color': PURPLE
-            }
-        ),
-
-        html.P(
-            'Explore and compare accommodations in London based on '
-            'your budget, safety preferences, location and access '
-            'to public transport.'
-        ),
-
-        html.Div(
+        html.Header(
             [
-                create_safetyscore_formula_description(),
-            ],
-            style={
-                **PANEL,
-                'backgroundColor': '#f3eef8'
-            }
+                html.H1(
+                    app.title,
+                    style={
+                        'textAlign': 'center',
+                        'color': PURPLE,
+                        'margin': '0 0 6px 0',
+                    }
+                ),
+                html.P(
+                    'Compare London accommodations by budget, neighborhood safety, '
+                    'Tube distance, and your top 5 safety priorities.',
+                    style={
+                        'textAlign': 'center',
+                        'color': '#625b69',
+                        'fontSize': '0.96rem',
+                        'margin': '0',
+                    }
+                ),
+            ]
         ),
+
+        create_safetyscore_formula_description(),
 
         # Shared filters
         html.Section(
@@ -781,18 +783,32 @@ app.layout = html.Main(
         # Matching accommodation table
         html.Section(
             [
-                html.H2('Matching Accommodation Listing'),
+                html.H2('Matching Accommodation Listing', style={'margin': '0 0 4px 0'}),
 
-                html.P(
-                    id='listing-match-count',
+                html.Div(
+                    [
+                        html.Span([
+                            html.Strong('Which stays fit my requirements? '),
+                            html.Span(
+                                id='listing-match-count',
+                                style={'color': PURPLE, 'fontWeight': '600'}
+                            ),
+                        ]),
+                        html.Span(
+                            'Click any column header to sort.',
+                            style={'fontSize': '0.84rem', 'color': '#6b7280'}
+                        ),
+                    ],
                     style={
-                        'color': PURPLE,
-                        'fontWeight': 'bold'
+                        'display': 'flex',
+                        'flexWrap': 'wrap',
+                        'justifyContent': 'space-between',
+                        'alignItems': 'center',
+                        'gap': '8px',
+                        'marginBottom': '10px',
+                        'fontSize': '0.9rem',
+                        'color': '#625b69',
                     }
-                ),
-
-                html.P(
-                    'Click column headers to sort ascending or descending.'
                 ),
 
                 dash_table.DataTable(
@@ -862,12 +878,13 @@ app.layout = html.Main(
 
 html.Section(
                     [
-                        html.H2('Safety Facility Evidence by Accommodation'),
+                        html.H2('Safety Facility Evidence by Accommodation', style={'margin': '0 0 4px 0'}),
                         html.P(
-                            'Compare up to three matching accommodations using your five ranked '
-                            'priority facilities. The radar chart shows the evidence status score '
-                            'for each facility; the weighted overall score and evidence coverage '
-                            'appear in the legend.'
+                            [
+                                html.Strong('Which stay best fits my top 5 priorities? '),
+                                'Compare up to three matching stays side by side.',
+                            ],
+                            style={'margin': '0 0 10px 0', 'color': '#625b69', 'fontSize': '0.9rem'}
                         ),
                         dcc.Dropdown(
                             id='shortlist-accommodations',
@@ -887,24 +904,17 @@ html.Section(
                             clearable=True
                         ),
                         html.Div(
-                            [
-                                html.Span('Priority weights: ', style={'fontWeight': '600'}),
-                                html.Span('1st 30%  ·  2nd 25%  ·  3rd 20%  ·  4th 15%  ·  5th 10%')
-                            ],
+                            'Evidence scale: Confirmed = 10  ·  Claimed = 8  ·  Absent = 0  ·  '
+                            'Unknown = gap (excluded from score; shown as coverage % in legend)',
                             style={
-                                'fontSize': '0.86rem',
+                                'fontSize': '0.83rem',
                                 'color': '#625b69',
                                 'backgroundColor': '#f7f4fa',
                                 'borderRadius': '8px',
-                                'padding': '9px 12px',
-                                'marginTop': '12px'
+                                'padding': '8px 12px',
+                                'marginTop': '10px',
+                                'marginBottom': '4px',
                             }
-                        ),
-                        html.P(
-                            'Confirmed = 10, claimed = 8, reported absent = 0. Unknown evidence '
-                            'is not scored; evidence coverage is shown separately. The weighted '
-                            'score is calculated using the priority order selected above.',
-                            style={'fontSize': '0.9rem', 'color': '#625b69'}
                         ),
                         dcc.Graph(
                             id='safety-facility-radar',
@@ -934,6 +944,8 @@ html.Section(
                 'gridAutoRows': 'auto'
             }
         ),
+
+        create_dashboard_footer(),
 
         dcc.Store(id='shared-matches')
     ],
