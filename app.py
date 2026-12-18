@@ -503,7 +503,7 @@ def priority_rank_slot(rank, default_fid):
                         }
                     ),
                 ],
-                style={'marginBottom': '6px'}
+                style={'minWidth': '80px'}
             ),
             dcc.Dropdown(
                 id=f'priority-rank-{rank}',
@@ -514,7 +514,13 @@ def priority_rank_slot(rank, default_fid):
                 style={'fontSize': '0.86rem'},
             ),
         ],
-        style={'minWidth': 0}
+        style={
+            'minWidth': 0,
+            'display': 'grid',
+            'gridTemplateColumns': '80px minmax(0, 1fr)',
+            'alignItems': 'center',
+            'gap': '12px',
+        }
     )
 
 initial_personalized = get_personalized_data(DEFAULT_PRIORITY_FACTORS)
@@ -582,51 +588,34 @@ app.layout = html.Main(
             'to public transport.'
         ),
 
-        html.Div(
+        html.Details(
             [
+                html.Summary(
+                    'How safety scores are calculated',
+                    style={
+                        'cursor': 'pointer',
+                        'fontWeight': '600',
+                        'color': PURPLE,
+                    }
+                ),
                 create_safetyscore_formula_description(),
             ],
+            open=False,
             style={
                 **PANEL,
                 'backgroundColor': '#f3eef8'
             }
         ),
 
-        # Shared filters
-        html.Section(
+        # Heatmap and shared filters
+        html.Div(
             [
-                html.Div(
+                heatmap_section(PANEL),
+                html.Section(
                     [
-                        html.H2('Shared Filters', style={'margin': 0}),
                         html.Div(
                             [
-                                html.Div(
-                                    [
-                                        html.Label(
-                                            'Neighborhood / District',
-                                            style={
-                                                'fontSize': '0.84rem',
-                                                'fontWeight': '600',
-                                                'color': '#3b3344',
-                                                'whiteSpace': 'nowrap',
-                                            }
-                                        ),
-                                        html.Div(
-                                            dcc.Dropdown(
-                                                options=district_dropdown_options,
-                                                value=DEFAULTS[1],
-                                                clearable=False,
-                                                id='district'
-                                            ),
-                                            style={'width': '250px'}
-                                        ),
-                                    ],
-                                    style={
-                                        'display': 'inline-flex',
-                                        'alignItems': 'center',
-                                        'gap': '10px',
-                                    }
-                                ),
+                                html.H2('Shared Filters', style={'margin': 0}),
                                 html.Button(
                                     'Reset filters',
                                     id='reset',
@@ -646,136 +635,151 @@ app.layout = html.Main(
                             style={
                                 'display': 'flex',
                                 'flexWrap': 'wrap',
+                                'justifyContent': 'space-between',
                                 'alignItems': 'center',
                                 'gap': '12px',
                             }
                         ),
-                    ],
-                    style={
-                        'display': 'flex',
-                        'flexWrap': 'wrap',
-                        'justifyContent': 'space-between',
-                        'alignItems': 'center',
-                        'gap': '12px',
-                        'marginBottom': '14px',
-                    }
-                ),
 
-                # Row 1: Top 5 Priority Safety Facilities (5 equal ranked dropdown slots)
-                html.Div(
-                    [
-                        html.Label(
-                            'Top 5 priority safety facilities '
-                            '(pick any rank directly — selecting an existing item swaps positions)',
-                            style={
-                                'display': 'block',
-                                'fontSize': '0.9rem',
-                                'fontWeight': '600',
-                                'color': '#3b3344',
-                                'marginBottom': '8px',
-                            }
+                        control(
+                            'Neighborhood / District',
+                            dcc.Dropdown(
+                                options=district_dropdown_options,
+                                value=DEFAULTS[1],
+                                clearable=False,
+                                id='district'
+                            )
                         ),
-                        dcc.Store(
-                            id='priority-factors',
-                            data=DEFAULT_PRIORITY_FACTORS,
-                        ),
+
+                        # Ranked safety facility priorities
                         html.Div(
                             [
-                                priority_rank_slot(rank, DEFAULT_PRIORITY_FACTORS[rank - 1])
-                                for rank in range(1, 6)
+                                html.Label(
+                                    'Top 5 priority safety facilities '
+                                    '(pick any rank directly — selecting an existing item swaps positions)',
+                                    style={
+                                        'display': 'block',
+                                        'fontSize': '0.9rem',
+                                        'fontWeight': '600',
+                                        'color': '#3b3344',
+                                        'marginBottom': '8px',
+                                    }
+                                ),
+                                dcc.Store(
+                                    id='priority-factors',
+                                    data=DEFAULT_PRIORITY_FACTORS,
+                                ),
+                                html.Div(
+                                    [
+                                        priority_rank_slot(rank, DEFAULT_PRIORITY_FACTORS[rank - 1])
+                                        for rank in range(1, 6)
+                                    ],
+                                    style={
+                                        'display': 'grid',
+                                        'gridTemplateColumns': 'minmax(0, 1fr)',
+                                        'gap': '8px',
+                                    }
+                                ),
+                            ],
+                            style={'padding': '4px 8px'}
+                        ),
+
+                        # Numeric filters
+                        html.Div(
+                            [
+                                control(
+                                    f'Maximum budget (£{price_min}–£{price_max}/night)',
+                                    dcc.Slider(
+                                        price_min,
+                                        price_max,
+                                        5,
+                                        value=DEFAULTS[0],
+                                        id='budget',
+                                        marks={
+                                            price_min: f'£{price_min}',
+                                            120: '£120',
+                                            200: '£200',
+                                            price_max: f'£{price_max}',
+                                        },
+                                        tooltip={'placement': 'bottom', 'always_visible': False}
+                                    )
+                                ),
+
+                                control(
+                                    'Minimum facility safety score (0–10)',
+                                    dcc.Slider(
+                                        0,
+                                        10,
+                                        0.5,
+                                        value=DEFAULTS[2],
+                                        id='safety',
+                                        marks={0: '0', 2.5: '2.5', 5: '5', 7.5: '7.5', 10: '10'},
+                                        tooltip={'placement': 'bottom', 'always_visible': False}
+                                    )
+                                ),
+
+                                control(
+                                    f'Minimum neighborhood safety score (0–{area_safety_max:g})',
+                                    dcc.Slider(
+                                        0,
+                                        area_safety_max,
+                                        0.5,
+                                        value=DEFAULT_AREA_SAFETY,
+                                        id='area-safety',
+                                        marks={
+                                            0: 'All',
+                                            4: '4.0',
+                                            6: '6.0',
+                                            7.5: '7.5',
+                                            area_safety_max: f'{area_safety_max:g}',
+                                        },
+                                        tooltip={'placement': 'bottom', 'always_visible': False}
+                                    )
+                                ),
+
+                                control(
+                                    f'Maximum distance to Tube station ({distance_min}m–All)',
+                                    dcc.Slider(
+                                        distance_min,
+                                        distance_max,
+                                        50,
+                                        value=DEFAULTS[3],
+                                        id='distance',
+                                        marks={
+                                            distance_min: f'{distance_min}m',
+                                            700: '700m',
+                                            950: '950m',
+                                            distance_max: 'All',
+                                        },
+                                        tooltip={'placement': 'bottom', 'always_visible': False}
+                                    )
+                                )
                             ],
                             style={
                                 'display': 'grid',
-                                'gridTemplateColumns':
-                                    'repeat(auto-fit, minmax(min(100%, 200px), 1fr))',
-                                'gap': '10px',
+                                'gridTemplateColumns': 'minmax(0, 1fr)',
+                                'gap': '12px',
+                                'paddingBottom': '8px',
                             }
                         ),
                     ],
-                    style={'padding': '4px 8px 14px 8px'}
-                ),
-
-                # Row 2: 4 Numeric Sliders (Budget, Facility Safety, Neighborhood Safety, Tube Distance)
-                html.Div(
-                    [
-                        control(
-                            f'Maximum budget (£{price_min}–£{price_max}/night)',
-                            dcc.Slider(
-                                price_min,
-                                price_max,
-                                5,
-                                value=DEFAULTS[0],
-                                id='budget',
-                                marks={
-                                    price_min: f'£{price_min}',
-                                    120: '£120',
-                                    200: '£200',
-                                    price_max: f'£{price_max}',
-                                },
-                                tooltip={'placement': 'bottom', 'always_visible': False}
-                            )
-                        ),
-
-                        control(
-                            'Minimum facility safety score (0–10)',
-                            dcc.Slider(
-                                0,
-                                10,
-                                0.5,
-                                value=DEFAULTS[2],
-                                id='safety',
-                                marks={0: '0', 2.5: '2.5', 5: '5', 7.5: '7.5', 10: '10'},
-                                tooltip={'placement': 'bottom', 'always_visible': False}
-                            )
-                        ),
-
-                        control(
-                            f'Minimum neighborhood safety score (0–{area_safety_max:g})',
-                            dcc.Slider(
-                                0,
-                                area_safety_max,
-                                0.5,
-                                value=DEFAULT_AREA_SAFETY,
-                                id='area-safety',
-                                marks={
-                                    0: 'All',
-                                    4: '4.0',
-                                    6: '6.0',
-                                    7.5: '7.5',
-                                    area_safety_max: f'{area_safety_max:g}',
-                                },
-                                tooltip={'placement': 'bottom', 'always_visible': False}
-                            )
-                        ),
-
-                        control(
-                            f'Maximum distance to Tube station ({distance_min}m–All)',
-                            dcc.Slider(
-                                distance_min,
-                                distance_max,
-                                50,
-                                value=DEFAULTS[3],
-                                id='distance',
-                                marks={
-                                    distance_min: f'{distance_min}m',
-                                    700: '700m',
-                                    950: '950m',
-                                    distance_max: 'All',
-                                },
-                                tooltip={'placement': 'bottom', 'always_visible': False}
-                            )
-                        )
-                    ],
                     style={
-                        'display': 'grid',
-                        'gridTemplateColumns':
-                            'repeat(auto-fit, minmax(min(100%, 240px), 1fr))',
+                        **PANEL,
+                        'overflow': 'visible',
+                        'display': 'flex',
+                        'flexDirection': 'column',
+                        'justifyContent': 'space-between',
                         'gap': '16px',
-                        'paddingBottom': '8px',
                     }
                 ),
             ],
-            style={**PANEL, 'overflow': 'visible'}
+            style={
+                'display': 'grid',
+                'gridTemplateColumns':
+                    'repeat(auto-fit, minmax(min(100%, 480px), 1fr))',
+                'gap': '20px',
+                'alignItems': 'stretch',
+            }
         ),
 
         # Matching accommodation table
@@ -853,14 +857,16 @@ app.layout = html.Main(
             style=PANEL
         ),
 
-        # Dashboard visualizations
+        # Seasonal trend
+        html.Div(
+            build_seasonal_section(db_path=SEASONAL_DB),
+            style={'minWidth': 0}
+        ),
+
+        # Accommodation comparison
         html.Div(
             [
-                heatmap_section(PANEL),
-
-                html.Div(scatter_layout(), style=PANEL),
-
-html.Section(
+                html.Section(
                     [
                         html.H2('Safety Facility Evidence by Accommodation'),
                         html.P(
@@ -916,22 +922,18 @@ html.Section(
                             config={'displaylogo': False, 'responsive': True}
                         )
                     ],
-                    style={**PANEL, 'gridColumn': '1 / -1', 'overflow': 'visible'}
+                    style={**PANEL, 'overflow': 'visible'}
                 ),
 
-                html.Div(
-                    build_seasonal_section(db_path=SEASONAL_DB),
-                    style={'gridColumn': '1 / -1', 'minWidth': 0}
-                ),
-
+                html.Div(scatter_layout(), style=PANEL),
             ],
             style={
                 'display': 'grid',
                 'gridTemplateColumns':
                     'repeat(auto-fit, minmax(min(100%, 480px), 1fr))',
                 'gap': '20px',
+                'marginTop': '60px',
                 'alignItems': 'stretch',
-                'gridAutoRows': 'auto'
             }
         ),
 
