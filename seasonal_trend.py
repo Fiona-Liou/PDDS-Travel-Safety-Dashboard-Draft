@@ -715,7 +715,7 @@ def build_seasonal_trend_figure(
 
     # Build concise active-filter subtitle badge (only show narrowed filters to reduce noise)
     filter_tags = [f"{len(filtered_meta)} matching stays"]
-    if budget_range is not None and (budget_range[0] > 0 or budget_range[1] < 300):
+    if budget_range is not None and (budget_range[0] > 0 or budget_range[1] < 280):
         if budget_range[0] <= 0:
             filter_tags.append(f"Budget ≤ £{int(budget_range[1])}")
         else:
@@ -724,7 +724,7 @@ def build_seasonal_trend_figure(
         filter_tags.append(f"Area Safety ≥ {area_safety_range[0]:.1f}")
     if facility_safety_range is not None and (facility_safety_range[0] > 0 or facility_safety_range[1] < 10):
         filter_tags.append(f"Facility Safety ≥ {facility_safety_range[0]:.1f}")
-    if max_distance_m is not None and max_distance_m < 3000:
+    if max_distance_m is not None and max_distance_m < 1200:
         filter_tags.append(f"Tube ≤ {int(max_distance_m)}m")
     elif max_walk_min is not None:
         filter_tags.append(f"Tube ≤ {max_walk_min:.0f} min walk")
@@ -732,12 +732,26 @@ def build_seasonal_trend_figure(
 
     fig = go.Figure()
 
-    # Graceful empty state if global filters are too restrictive
+    # Graceful empty state with specific diagnostic guidance when a borough fails area-safety threshold
     if filtered_meta.empty or seasonal_df.empty:
+        empty_detail = "Try expanding your Budget, Distance to Tube, or Safety Score thresholds."
+        if len(borough_list) == 1 and area_safety_range is not None and area_safety_range[0] > 0:
+            with _connect(db_path) as conn:
+                b_row = conn.execute(
+                    "SELECT neighborhood_safety_score FROM v_neighborhood_map_summary WHERE neighborhood_name = ?",
+                    (borough_list[0],),
+                ).fetchone()
+            if b_row is not None and float(b_row[0]) < float(area_safety_range[0]):
+                b_sc = float(b_row[0])
+                empty_detail = (
+                    f"{borough_list[0]}'s neighborhood safety score is {b_sc:.1f}/10, "
+                    f"below your current minimum (≥ {area_safety_range[0]:.1f}).<br>"
+                    f"Lower 'Minimum neighborhood safety' to ≤ {math.floor(b_sc * 2) / 2:.1f} or switch to 'All districts'."
+                )
         fig.add_annotation(
             text=(
                 "<b>No accommodations match all active filters.</b><br>"
-                "Try expanding your Budget, Distance to Tube, or Safety Score ranges."
+                f"{empty_detail}"
             ),
             xref="paper", yref="paper", x=0.5, y=0.5,
             showarrow=False,

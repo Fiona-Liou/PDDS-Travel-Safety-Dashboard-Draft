@@ -413,15 +413,27 @@ df = load_data()
 seasonal_meta = load_filter_metadata(SEASONAL_DB)
 facility_data = load_facility_data()
 
+price_min = 60
 price_max = max(
-    300,
-    math.ceil(df.nightly_price.max() / 10) * 10,
+    280,
     math.ceil(seasonal_meta['max_price'] / 10) * 10,
 )
 
+initial_scored = calculate_scores(facility_data, seasonal_meta['default_top5_ids'])
+area_safety_max = max(
+    8.5,
+    math.floor(float(initial_scored['neighborhood_safety_score'].max()) * 2) / 2,
+)
+distance_min = 450
 distance_max = max(
-    3200,
-    math.ceil(df.distance_to_tube_m.max() / 100) * 100,
+    1200,
+    math.ceil(float(initial_scored['distance_to_station_m'].max()) / 100) * 100,
+)
+
+area_safety_by_district = (
+    initial_scored.groupby('neighborhood_name')['neighborhood_safety_score']
+    .first()
+    .to_dict()
 )
 
 DEFAULT_AREA_SAFETY = 0
@@ -449,11 +461,16 @@ def get_personalized_data(priorities):
 
 
 borough_boundaries = load_boundaries()
-all_district_options = sorted(
-    set(df.district.dropna().unique())
-    | set(seasonal_meta['boroughs'])
-    | {feature['properties']['name'] for feature in borough_boundaries['features']}
-)
+all_district_options = sorted(seasonal_meta['boroughs'])
+district_dropdown_options = [
+    {'label': 'All districts (11 boroughs)', 'value': '__all__'}
+] + [
+    {
+        'label': f"{name} (Area {area_safety_by_district[name]:.1f})",
+        'value': name,
+    }
+    for name in all_district_options
+]
 priority_slot_options = [
     {'label': row['factor_name'], 'value': int(row['factor_id'])}
     for _, row in seasonal_meta['facilities_df'].iterrows()
@@ -596,20 +613,12 @@ app.layout = html.Main(
                                         ),
                                         html.Div(
                                             dcc.Dropdown(
-                                                options=[
-                                                    {
-                                                        'label': 'All districts',
-                                                        'value': '__all__'
-                                                    }
-                                                ] + [
-                                                    {'label': x, 'value': x}
-                                                    for x in all_district_options
-                                                ],
+                                                options=district_dropdown_options,
                                                 value=DEFAULTS[1],
                                                 clearable=False,
                                                 id='district'
                                             ),
-                                            style={'width': '220px'}
+                                            style={'width': '250px'}
                                         ),
                                     ],
                                     style={
@@ -690,16 +699,16 @@ app.layout = html.Main(
                 html.Div(
                     [
                         control(
-                            'Maximum budget (£/night)',
+                            f'Maximum budget (£{price_min}–£{price_max}/night)',
                             dcc.Slider(
-                                0,
+                                price_min,
                                 price_max,
                                 5,
                                 value=DEFAULTS[0],
                                 id='budget',
                                 marks={
-                                    0: '£0',
-                                    100: '£100',
+                                    price_min: f'£{price_min}',
+                                    120: '£120',
                                     200: '£200',
                                     price_max: f'£{price_max}',
                                 },
@@ -721,31 +730,36 @@ app.layout = html.Main(
                         ),
 
                         control(
-                            'Minimum neighborhood safety score (0–10)',
+                            f'Minimum neighborhood safety score (0–{area_safety_max:g})',
                             dcc.Slider(
                                 0,
-                                10,
+                                area_safety_max,
                                 0.5,
                                 value=DEFAULT_AREA_SAFETY,
                                 id='area-safety',
-                                marks={0: '0', 2.5: '2.5', 5: '5', 7.5: '7.5', 10: '10'},
+                                marks={
+                                    0: 'All',
+                                    4: '4.0',
+                                    6: '6.0',
+                                    7.5: '7.5',
+                                    area_safety_max: f'{area_safety_max:g}',
+                                },
                                 tooltip={'placement': 'bottom', 'always_visible': False}
                             )
                         ),
 
                         control(
-                            'Maximum distance to Tube station (m)',
+                            f'Maximum distance to Tube station ({distance_min}m–All)',
                             dcc.Slider(
-                                0,
+                                distance_min,
                                 distance_max,
                                 50,
                                 value=DEFAULTS[3],
                                 id='distance',
                                 marks={
-                                    0: '0m',
-                                    500: '500m',
-                                    1000: '1km',
-                                    2000: '2km',
+                                    distance_min: f'{distance_min}m',
+                                    700: '700m',
+                                    950: '950m',
                                     distance_max: 'All',
                                 },
                                 tooltip={'placement': 'bottom', 'always_visible': False}
@@ -1014,10 +1028,26 @@ def update_dashboard(
         'accommodations meet all filters'
     )
 
-    message = (
-        'No matching accommodations. Try relaxing your filters.'
-        if matched.empty else ''
-    )
+    if matched.empty:
+        if district != '__all__' and district in area_safety_by_district:
+            b_score = area_safety_by_district[district]
+            if b_score < area_safety:
+                message = (
+                    f"{district}'s neighborhood safety score is {b_score:.1f}/10, "
+                    f"below your current minimum (≥ {area_safety:.1f}). "
+                    f"Lower 'Minimum neighborhood safety score' to ≤ {math.floor(b_score * 2) / 2:.1f} "
+                    "or switch District to 'All districts'."
+                )
+            else:
+                message = (
+                    f'No matching accommodations in {district} with your current '
+                    'budget, facility safety, and Tube distance thresholds. '
+                    'Try relaxing one slider.'
+                )
+        else:
+            message = 'No matching accommodations. Try relaxing one of your filters.'
+    else:
+        message = ''
 
     # Generate the scatterplot using the same filter conditions.
     scatter_fig, scatter_count = create_scatterplot(

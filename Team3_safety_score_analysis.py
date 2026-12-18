@@ -114,7 +114,9 @@ def register_heatmap(app, boundaries):
         if not click or not click.get("points"):
             return no_update, no_update
         district = borough_names.get(str(click["points"][0].get("location")))
-        return district if district is not None else no_update, None
+        if district is None or district not in scores:
+            return no_update, None
+        return district, None
 
     @app.callback(
         Output("safety-map", "figure"),
