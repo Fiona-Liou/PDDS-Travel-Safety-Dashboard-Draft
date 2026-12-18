@@ -29,7 +29,7 @@ def create_scatterplot(df, max_budget, neighborhoods, min_facility_safety, min_n
     fig.update_layout(
         showlegend=False,
         margin=dict(l=65, r=20, t=20, b=55),
-        height=480
+        height=500
     )
 
     fig.update_yaxes(

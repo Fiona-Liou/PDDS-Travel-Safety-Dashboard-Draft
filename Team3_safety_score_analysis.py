@@ -64,7 +64,7 @@ def build_map(boundaries, scores, selected=None):
         )
     figure.update_layout(
         map={"style": "carto-positron", "center": {"lat": 51.50, "lon": -0.12}, "zoom": 8.8},
-        uirevision="london-boroughs", height=570, margin={"l": 0, "r": 0, "t": 6, "b": 0}, clickmode="event",
+        uirevision="london-boroughs", height=480, margin={"l": 0, "r": 0, "t": 6, "b": 0}, clickmode="event",
     )
     return figure
 
