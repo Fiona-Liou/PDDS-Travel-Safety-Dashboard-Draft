@@ -1219,7 +1219,7 @@ def build_seasonal_section(db_path: str | Path = DEFAULT_DB_PATH):
                     html.P(
                         [
                             html.Strong("When should I book? "),
-                            "Track 2025 monthly demand and price surges against your budget and travel month.",
+                            "Track 2025 monthly occupancy across your safest matching stays to spot peak demand vs. quieter months.",
                         ],
                         style={"margin": "0", "color": "#625b69", "fontSize": "0.9rem"},
                     ),
@@ -1242,7 +1242,7 @@ def build_seasonal_section(db_path: str | Path = DEFAULT_DB_PATH):
                         ],
                     ),
                     html.Div(
-                        style={"minWidth": "175px", "flex": "0.8"},
+                        style={"minWidth": "190px", "flex": "0.85"},
                         children=[
                             html.Label("Planned Travel Month", style={"fontSize": "12px", "fontWeight": "600", "color": "#475569", "display": "block", "marginBottom": "6px"}),
                             dcc.Dropdown(
@@ -1251,23 +1251,6 @@ def build_seasonal_section(db_path: str | Path = DEFAULT_DB_PATH):
                                 value=0,
                                 clearable=False,
                                 searchable=False,
-                            ),
-                        ],
-                    ),
-                    html.Div(
-                        style={"minWidth": "210px"},
-                        children=[
-                            html.Label("Display Metric", style={"fontSize": "12px", "fontWeight": "600", "color": "#475569", "display": "block", "marginBottom": "6px"}),
-                            dcc.RadioItems(
-                                id="seasonal-metric-radio",
-                                options=[
-                                    {"label": " Occupancy (%)", "value": "occupancy"},
-                                    {"label": " Seasonal Price (£)", "value": "price"},
-                                ],
-                                value="occupancy",
-                                inline=True,
-                                inputStyle={"marginRight": "4px", "marginLeft": "10px"},
-                                style={"fontSize": "13px", "color": "#1E293B"},
                             ),
                         ],
                     ),
@@ -1413,7 +1396,7 @@ def register_seasonal_callbacks(
             return options, default_picks, badge_txt
         return options, default_picks
 
-    # Callback 2: Update Chart 4 figure + 3 metric-consistent KPI cards + Booking Verdict
+    # Callback 2: Update Chart 4 figure + 3 occupancy KPI cards + Booking Verdict
     @app.callback(
         Output("peak-seasonal-trend-chart", "figure"),
         Output("kpi-peak-label", "children"),
@@ -1425,15 +1408,13 @@ def register_seasonal_callbacks(
         Output("seasonal-booking-verdict", "children"),
         *global_inputs,
         Input("seasonal-listing-dropdown", "value"),
-        Input("seasonal-metric-radio", "value"),
         Input("seasonal-travel-month", "value"),
     )
     def _update_seasonal_visuals(*args):
         n_global = len(global_inputs)
         filter_vals = args[:n_global]
         selected_listings = args[n_global]
-        metric = args[n_global + 1] or "occupancy"
-        planned_month = args[n_global + 2] or 0
+        planned_month = args[n_global + 1] or 0
 
         kwargs = _unpack_filters(filter_vals)
         filtered_meta, seasonal_df, cohort_monthly, _ = load_filtered_seasonal_data(
@@ -1442,19 +1423,19 @@ def register_seasonal_callbacks(
         fig = build_seasonal_trend_figure(
             db_path=db_path,
             selected_listings=selected_listings,
-            metric=metric,
+            metric="occupancy",
             planned_month=planned_month,
             **kwargs,
         )
         ins = compute_seasonal_insights(
-            filtered_meta, seasonal_df, cohort_monthly, metric=metric
+            filtered_meta, seasonal_df, cohort_monthly, metric="occupancy"
         )
         verdict = compute_booking_verdict(
             filtered_meta,
             seasonal_df,
             cohort_monthly,
             selected_listings=selected_listings,
-            metric=metric,
+            metric="occupancy",
             planned_month=planned_month,
             budget_range=kwargs.get("budget_range"),
         )
