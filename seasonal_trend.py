@@ -316,8 +316,15 @@ def filter_accommodations(
         df = df[df["property_type"].isin(list(property_types))]
 
     return df.sort_values(
-        ["facility_safety_score", "neighborhood_safety_score", "nightly_price"],
-        ascending=[False, False, True],
+        [
+            "facility_safety_score",
+            "evidence_coverage_pct",
+            "neighborhood_safety_score",
+            "nightly_price",
+            "accommodation_id",
+        ],
+        ascending=[False, False, False, True, True],
+        kind="stable",
     ).reset_index(drop=True)
 
 

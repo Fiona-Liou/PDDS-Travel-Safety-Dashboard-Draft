@@ -518,6 +518,15 @@ def priority_rank_slot(rank, default_fid):
         style={'minWidth': 0}
     )
 
+TOP_SORT_COLS = [
+    'facility_safety_score',
+    'evidence_coverage_pct',
+    'neighborhood_safety_score',
+    'nightly_price',
+    'accommodation_id',
+]
+TOP_SORT_ASC = [False, False, False, True, True]
+
 initial_personalized = get_personalized_data(DEFAULT_PRIORITY_FACTORS)
 initial_mask = matching_mask(
     initial_personalized,
@@ -527,19 +536,60 @@ initial_mask = matching_mask(
     min_neighborhood_safety=DEFAULT_AREA_SAFETY,
     max_distance=None,
 )
-initial_matches = initial_personalized.loc[initial_mask].copy()
-initial_shortlist = (
-    initial_matches.sort_values(
-        ['facility_safety_score', 'evidence_coverage_pct'],
-        ascending=[False, False],
-        kind='stable'
-    ).head(3)['accommodation_id'].astype(int).tolist()
+initial_matches = (
+    initial_personalized.loc[initial_mask]
+    .sort_values(TOP_SORT_COLS, ascending=TOP_SORT_ASC, kind='stable')
+    .copy()
 )
+initial_shortlist = initial_matches.head(3)['accommodation_id'].astype(int).tolist()
 
 app = Dash(__name__)
 server = app.server
 
 app.title = 'London Solo Female Travel Safety Dashboard'
+
+
+def step_header(step_num, title, subtitle=None):
+    children = [
+        html.Span(
+            f'STEP {step_num}',
+            style={
+                'backgroundColor': PURPLE,
+                'color': 'white',
+                'fontSize': '0.72rem',
+                'fontWeight': '700',
+                'letterSpacing': '0.06em',
+                'padding': '3px 9px',
+                'borderRadius': '999px',
+                'whiteSpace': 'nowrap',
+            }
+        ),
+        html.Span(
+            title,
+            style={
+                'fontSize': '0.95rem',
+                'fontWeight': '700',
+                'color': '#302b36',
+            }
+        ),
+    ]
+    if subtitle:
+        children.append(
+            html.Span(
+                f'·  {subtitle}',
+                style={'fontSize': '0.86rem', 'color': '#625b69'}
+            )
+        )
+    return html.Div(
+        children,
+        style={
+            'display': 'flex',
+            'flexWrap': 'wrap',
+            'alignItems': 'center',
+            'gap': '8px',
+            'padding': '2px 4px 0 4px',
+        }
+    )
 
 
 def control(label, component):
@@ -597,7 +647,10 @@ app.layout = html.Main(
         # Row 1 (Top): Heatmap + Shared Filters side by side
         html.Div(
             [
-                heatmap_section(PANEL),
+                step_header(1, 'Explore Area & Preferences', 'Pick a safer borough and set your budget, Tube distance, and top 5 priorities'),
+                html.Div(
+                    [
+                        heatmap_section(PANEL),
 
                 # Shared filters
                 html.Section(
@@ -784,18 +837,24 @@ app.layout = html.Main(
                     ],
                     style={**PANEL, 'overflow': 'visible'}
                 ),
+                    ],
+                    style={
+                        'display': 'grid',
+                        'gridTemplateColumns':
+                            'repeat(auto-fit, minmax(min(100%, 520px), 1fr))',
+                        'gap': '20px',
+                        'alignItems': 'stretch',
+                    }
+                ),
             ],
-            style={
-                'display': 'grid',
-                'gridTemplateColumns':
-                    'repeat(auto-fit, minmax(min(100%, 520px), 1fr))',
-                'gap': '20px',
-                'alignItems': 'stretch',
-            }
+            style={'display': 'grid', 'gap': '10px'}
         ),
 
         # Row 2 (Below): Matching accommodation table
-        html.Section(
+        html.Div(
+            [
+                step_header(2, 'Review Matching Stays', 'Browse and sort accommodations that meet all your filters'),
+                html.Section(
             [
                 html.H2('Matching Accommodation Listing', style={'margin': '0 0 4px 0'}),
 
@@ -878,35 +937,27 @@ app.layout = html.Main(
                 html.P(id='empty-message')
             ],
             style=PANEL
+                ),
+            ],
+            style={'display': 'grid', 'gap': '10px'}
         ),
 
         # Row 3 (Next): Peak Seasonal Trend
         html.Div(
-            build_seasonal_section(db_path=SEASONAL_DB),
-            style={'minWidth': 0}
+            [
+                step_header(3, 'Time Your Booking', 'Check monthly occupancy and booking demand for your travel month'),
+                html.Div(
+                    build_seasonal_section(db_path=SEASONAL_DB),
+                    style={'minWidth': 0}
+                ),
+            ],
+            style={'display': 'grid', 'gap': '10px', 'minWidth': 0}
         ),
 
         # Row 4 (Bottom): Advanced Comparison Tools — Radar Chart + Price vs. Safety Score
         html.Div(
             [
-                html.Div(
-                    [
-                        html.Span(
-                            'ADVANCED COMPARISON TOOLS',
-                            style={
-                                'fontSize': '0.78rem',
-                                'fontWeight': '700',
-                                'letterSpacing': '0.08em',
-                                'color': PURPLE,
-                            }
-                        ),
-                        html.Span(
-                            '  ·  Narrow down your shortlist by personal safety priorities and budget trade-offs',
-                            style={'fontSize': '0.86rem', 'color': '#625b69'}
-                        ),
-                    ],
-                    style={'padding': '4px 4px 0 4px'}
-                ),
+                step_header(4, 'Advanced Comparison Tools', 'Compare your shortlist by personal safety priorities and budget value'),
 
                 html.Div(
                     [
@@ -1044,8 +1095,8 @@ def update_dashboard(
     )
 
     matched = scored.loc[mask].sort_values(
-        'facility_safety_score',
-        ascending=False,
+        TOP_SORT_COLS,
+        ascending=TOP_SORT_ASC,
         kind='stable'
     )
 
@@ -1224,8 +1275,8 @@ def update_shortlist_choices(
         max_distance
     )
     matching = scored.loc[mask].sort_values(
-        ['facility_safety_score', 'evidence_coverage_pct'],
-        ascending=[False, False],
+        TOP_SORT_COLS,
+        ascending=TOP_SORT_ASC,
         kind='stable'
     )
 
