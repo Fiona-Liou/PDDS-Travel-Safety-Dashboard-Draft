@@ -54,11 +54,7 @@ def scatter_layout():
         'verticalAlign': 'middle'
     }
     return html.Div([
-        html.H2('Price vs. Facility Safety Score', style={'margin': '0 0 4px 0'}),
-        html.P([
-            html.Strong('Am I getting good safety for my budget? '),
-            'Find high-safety stays inside your shaded target zone.',
-        ], style={'margin': '0 0 8px 0', 'color': '#625b69', 'fontSize': '0.9rem'}),
+        html.H2('Price vs. Facility Safety Score', style={'margin': '0 0 8px 0'}),
         html.Div([
             html.Span(id='scatter-count', style={'color': '#70449a', 'fontWeight': '600'}),
             html.Span([html.Span(style=dot(PURPLE)), 'Meets all filters']),

@@ -79,10 +79,10 @@ def load_boundaries():
 def heatmap_section(style=None):
     return html.Section([
         html.H2("Geographical Safety Heatmap", style={"margin": "0 0 4px 0"}),
-        html.P([
-            html.Strong("Where should I stay? "),
+        html.P(
             "Click a purple borough to filter the dashboard and view its 3 safety indicators (grey = no data).",
-        ], style={"margin": "0 0 10px 0", "color": "#625b69", "fontSize": "0.9rem"}),
+            style={"margin": "0 0 10px 0", "color": "#625b69", "fontSize": "0.9rem"},
+        ),
         dcc.Graph(id="safety-map", config={"displaylogo": False}),
         html.Div([
             html.Button(

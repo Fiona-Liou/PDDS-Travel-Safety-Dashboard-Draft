@@ -801,13 +801,10 @@ app.layout = html.Main(
 
                 html.Div(
                     [
-                        html.Span([
-                            html.Strong('Which stays fit my requirements? '),
-                            html.Span(
-                                id='listing-match-count',
-                                style={'color': PURPLE, 'fontWeight': '600'}
-                            ),
-                        ]),
+                        html.Span(
+                            id='listing-match-count',
+                            style={'color': PURPLE, 'fontWeight': '600'}
+                        ),
                         html.Span(
                             'Click any column header to sort.',
                             style={'fontSize': '0.84rem', 'color': '#6b7280'}
