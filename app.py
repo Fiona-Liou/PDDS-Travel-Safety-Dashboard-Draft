@@ -335,10 +335,12 @@ def make_shortlist_safety_figure(accommodation_ids, priorities):
             r=r_values,
             theta=factor_names,
             name=f"{listing_names.get(accommodation_id, f'Accommodation {accommodation_id}')} · {score_label} · {coverage_label} coverage",
+            mode="lines+markers",
             fill="toself",
-            opacity=0.68,
+            opacity=0.32,
+            marker=dict(size=7, line=dict(width=1, color="white")),
             customdata=[[line] for line in hover_lines],
-            hovertemplate="<b>%{theta}</b><br>%{customdata[0]}<br>Evidence score: %{r}/10<extra>%{fullData.name}</extra>",
+            hovertemplate="<b>%{theta}</b><br>%{customdata[0]}<extra>%{fullData.name}</extra>",
             connectgaps=False,
         ))
 
@@ -977,7 +979,7 @@ app.layout = html.Main(
                                         {
                                             'label': (
                                                 f"{row.listing_name} — {row.district} "
-                                                f"(£{row.nightly_price:.2f}/night)"
+                                                f"(£{row.nightly_price:.0f}/night)"
                                             ),
                                             'value': int(row.accommodation_id)
                                         }
@@ -989,7 +991,9 @@ app.layout = html.Main(
                                     clearable=True
                                 ),
                                 html.Div(
-                                    'Scale: Confirmed = 10 · Claimed = 8 · Absent = 0 · Unknown = gap (coverage % in legend)',
+                                    'Scale: Confirmed = 10 · Claimed = 8 · Reported absent = 0 · '
+                                    'Unknown = no recorded evidence (shown as a gap, not zero). '
+                                    'Coverage shows how many of your 5 priorities have evidence.',
                                     style={
                                         'fontSize': '0.82rem',
                                         'color': '#625b69',
@@ -1284,8 +1288,7 @@ def update_shortlist_choices(
         {
             'label': (
                 f"{row.listing_name} — {row.neighborhood_name} "
-                f"(£{row.nightly_price:.2f}/night · "
-                f"Safety {row.facility_safety_score:.1f}/10)"
+                f"(£{row.nightly_price:.0f}/night)"
             ),
             'value': int(row.accommodation_id)
         }
