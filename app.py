@@ -1014,7 +1014,7 @@ app.layout = html.Main(
                                         initial_shortlist, DEFAULT_PRIORITY_FACTORS
                                     ),
                                     responsive=True,
-                                    style={'width': '100%', 'minWidth': 0, 'height': '500px'},
+                                    style={'width': '100%', 'minWidth': 0, 'height': '650px'},
                                     config={'displaylogo': False, 'responsive': True}
                                 )
                             ],
