@@ -346,18 +346,22 @@ def make_shortlist_safety_figure(accommodation_ids, priorities):
 
     fig.update_layout(
         template="plotly_white",
-        height=500,
-        margin=dict(l=75, r=75, t=30, b=75),
+        height=650,
+        # Keep a dedicated band below the polar plot for the legend.
+        margin=dict(l=145, r=145, t=55, b=70),
         showlegend=True,
         legend=dict(
             orientation="h",
             yanchor="bottom",
-            y=-0.16,
+            y=0.015,
             xanchor="center",
             x=0.5,
             font=dict(size=10),
         ),
         polar=dict(
+            # Shrink and raise the radar area so the bottom axis label
+            # (Guest ID Check) stays above the legend instead of behind it.
+            domain=dict(x=[0.08, 0.92], y=[0.27, 0.94]),
             radialaxis=dict(
                 visible=True,
                 range=[0, 10],
@@ -368,7 +372,7 @@ def make_shortlist_safety_figure(accommodation_ids, priorities):
             ),
             angularaxis=dict(
                 gridcolor="#e8e3ee",
-                tickfont=dict(size=11),
+                tickfont=dict(size=10),
             ),
             bgcolor="white",
         ),
@@ -1300,8 +1304,15 @@ def update_shortlist_choices(
         if int(value) in matching_ids
     ][:3]
 
-    if not retained:
-        retained = matching.head(3)['accommodation_id'].astype(int).tolist()
+    # Keep valid user selections, but always fill the default selection
+    # up to three matching accommodations when fewer than three remain.
+    if len(retained) < 3:
+        for accommodation_id in matching.head(3)['accommodation_id'].astype(int).tolist():
+            if accommodation_id not in retained:
+                retained.append(accommodation_id)
+            if len(retained) == 3:
+                break
+
     return options, retained
 
 
